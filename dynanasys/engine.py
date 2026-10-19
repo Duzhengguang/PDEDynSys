@@ -87,6 +87,34 @@ def _fast_traj(system, S0, P, dt, n_steps):
     return None
 
 
+def warmup_kernels(system):
+    """预编译本系统的 numba 整循环核(积分 + Lyapunov), 消除首次调用的 JIT 等待。
+
+    失败静默返回(回退 lambdify 路径仍完全可用)。建议放在后台线程调用,
+    避免阻塞 GUI; 之后主线程首次使用相关功能即可直接命中已编译缓存。
+    """
+    try:
+        from . import _accel
+        if not _accel._have_numba():
+            return
+        # 积分核(定步长 RK4 整循环)
+        k = _accel.make_integrator(system)
+        if k is not None and k.traj is not None:
+            S0 = np.zeros((1, system.dim), dtype=float)
+            P = _normalize_P(system, None, 1)
+            k.traj(np.ascontiguousarray(S0, dtype=float),
+                   np.ascontiguousarray(P, dtype=float), 0.005, 32)
+        # Lyapunov 核(状态 + Jacobian + 切空间 + QR, 编译最慢, 优先预热)
+        lk = _accel.make_lyap_kernel(system)
+        if lk is not None and lk.traj is not None:
+            S0 = np.zeros((1, system.dim), dtype=float)
+            P = _normalize_P(system, None, 1)
+            lk.traj(np.ascontiguousarray(S0, dtype=float),
+                    np.ascontiguousarray(P, dtype=float), 0.005, 16, 16)
+    except Exception:
+        pass
+
+
 def rk4_step(system, t, s, P, dt):
     """定步长 RK4(向量化 lambdify), s 形如 (N, dim), P 形如 (N, n_par) 或 (n_par,)"""
     k1 = system.f(t, s, P)
@@ -117,22 +145,15 @@ def _finite_mask(s):
 # 1. 单条/多条轨迹积分(高精度, 用于时序图与相图)
 # ======================================================================
 def simulate(system, ic, t_end, n_points=14000, rtol=1e-6, atol=1e-8,
-             max_step=0.0025, method="rk4", dt=0.005, token=None):
+             max_step=0.0025, method="rk4", dt=0.005):
     """返回 (t, traj), traj 形如 (dim, n_points); 缺省初值缺失分量补 0
 
     method:
       'rk4'  (默认) 定步长 RK4 —— 与 Dynamics Solver 同级的单遍积分速度,
               非常适合可视化(相图 / 3D / 庞加莱)。
       'rk45' 自适应 Dormand-Prince(solve_ivp), 仅超高精度的特殊需求才启用。
-
-    分数阶系统(0<α<1)自动转交 fengine 的 Caputo PECE 积分器; α=1 时
-    完全走上面的整数阶路径, 与旧版结果一致。
     """
     ic = _as_ic(ic, system.dim)
-    if getattr(system, "is_fractional", False):
-        from . import fengine                  # 局部导入: 避免模块级循环
-        return fengine.simulate(system, ic, t_end, n_points, dt=dt,
-                                token=token)
     if method == "rk45" and HAVE_SCIPY:
         tq = np.linspace(0.0, float(t_end), int(n_points))
         sol = solve_ivp(lambda t, y: system.f(t, y[None, :])[0],
@@ -184,13 +205,6 @@ def simulate_multi(system, ic_list, t_end, n_points=14000, **kw):
     return out
 
 
-def _as_ic(ic, dim):
-    ic = [float(v) for v in ic]
-    if len(ic) < dim:
-        ic = ic + [0.0] * (dim - len(ic))
-    return np.asarray(ic[:dim], dtype=float)
-
-
 # ======================================================================
 # 1b. 轨迹切片: 只画某个时间区间内的部分
 # ======================================================================
@@ -236,24 +250,35 @@ def slice_results(results, t0=None, t1=None):
             for (t, traj, label) in results]
 
 
+def _as_ic(ic, dim):
+    ic = [float(v) for v in ic]
+    if len(ic) < dim:
+        ic = ic + [0.0] * (dim - len(ic))
+    return np.asarray(ic[:dim], dtype=float)
+
+
 # ======================================================================
 # 2. 庞加莱截面
 # ======================================================================
 def poincare_section(system, ic, t_trans=100.0, t_win=300.0, dt=0.005,
                      plane_var=None, plane_val=0.0, direction="up",
-                     record_var=None, token=None):
+                     record_var=None, token=None, event="hermite"):
     """记录轨迹穿越超平面 {plane_var = plane_val} 时的 record_var 值
 
     direction : 'up' 上行 / 'down' 下行 / 'both'
+    event     : 穿越时刻定位方式
+                'hermite' (默认) 三次 Hermite 插值 + Newton, 精度 O(dt⁴)
+                'linear'            线性插值, 精度 O(dt²), 更快
     返回 (param_dummy=None, values, info) —— 单参数版本返回 values 数组与诊断字典
     """
     dim = system.dim
     pv = dim - 1 if plane_var is None else _var_index(system, plane_var)
     rv = 0 if record_var is None else _var_index(system, record_var)
     direction = (direction or "up").lower()
+    use_hermite = str(event).lower() in ("hermite", "cubic", "newton")
 
     # dt 必须真的传给积分器。
-    # 之前这里只把 dt 用来算 n_points(输出点数), 积分步长永远是
+    # v1.5.1 之前这里只把 dt 用来算 n_points(输出点数), 积分步长永远是
     # simulate 的默认 0.005 —— 于是"把 dt 调到 0.02 想提速"完全无效:
     # 步数一个不少, 只是把 400k 点下采样成 100k 点而已(实测 35s/点不变)。
     t, traj = simulate(system, ic, t_trans + t_win,
@@ -262,7 +287,7 @@ def poincare_section(system, ic, t_trans=100.0, t_win=300.0, dt=0.005,
     # 一次性取出"瞬态之后"的轨迹。
     #
     # 【性能红线】绝不要把 traj[k][mask_t] 写进下面的逐交点循环!
-    #   之前正是这么写的 —— 每个交点、每个分量各复制一整条轨迹:
+    #   v1.5.1 之前正是这么写的 —— 每个交点、每个分量各复制一整条轨迹:
     #   527 交点 × 3 维 × 2 次 = 3162 次 × 30 万元素 ≈ 7.6 GB 内存搬运,
     #   实测单个参数点 3.2 秒, 而其中**真正的积分只要 0.015 秒**(numba 核)。
     #   分岔分析扫 51 个点因此要 2.6 分钟 —— 瓶颈 99.5% 在这里, 不在积分。
@@ -271,13 +296,26 @@ def poincare_section(system, ic, t_trans=100.0, t_win=300.0, dt=0.005,
     x = T[rv]
 
     crossed = _crossing_indices(z, 0.0, direction, plane_val)
-    # 线性插值到精确穿越点(全向量化, 不再逐个交点走 Python 循环)
+    # 定位精确穿越点(全向量化, 不逐交点走 Python 循环)
     if crossed.size:
         z0 = z[crossed] - plane_val
         z1 = z[crossed + 1] - plane_val
-        den = z0 - z1
-        # den == 0 时 frac 取 0(与原实现一致), 用 np.where 避免除零警告
-        frac = np.where(den != 0.0, z0 / np.where(den == 0.0, 1.0, den), 0.0)
+        if use_hermite:
+            # 三次 Hermite: 需要两端导数 dz/dt, 一次批量取回(向量化 f)
+            taus = t[mask_t]
+            st0 = T[:, crossed].T                # (m, dim)
+            st1 = T[:, crossed + 1].T
+            tt0 = taus[crossed]
+            F0 = np.asarray(system.f(tt0, st0, None), dtype=float)
+            F1 = np.asarray(system.f(taus[crossed + 1], st1, None),
+                            dtype=float)
+            d0 = F0[:, pv]
+            d1 = F1[:, pv]
+            frac = _hermite_event_frac(z0, z1, d0, d1, float(dt))
+        else:
+            den = z0 - z1
+            # den == 0 时 frac 取 0(与原实现一致), 用 np.where 避免除零警告
+            frac = np.where(den != 0.0, z0 / np.where(den == 0.0, 1.0, den), 0.0)
         vals = x[crossed] + frac * (x[crossed + 1] - x[crossed])
         # 截面交点的全部分量(用于 x-y 散点图)
         pts_full = (T[:, crossed]
@@ -293,6 +331,7 @@ def poincare_section(system, ic, t_trans=100.0, t_win=300.0, dt=0.005,
         "record": system.variables[rv],
         "range": (float(vals.min()), float(vals.max())) if vals.size else (0.0, 0.0),
         "finite": bool(np.all(np.isfinite(traj))),
+        "event": "hermite" if use_hermite else "linear",
         "pts": pts_full,          # (n_cross, dim) 全部坐标
         "traj": traj,             # 整条轨迹, 供 3D+截面示意图使用
         "t": t,
@@ -325,6 +364,57 @@ def _crossing_indices(seq, level, direction, plane_val=0.0):
     else:
         m = (a - level) * (b - level) <= 0
     return np.where(m)[0]
+
+
+def _hermite_event_frac(z0, z1, d0, d1, h):
+    """三次 Hermite 插值求穿越时刻的归一化偏移 s/h ∈ (0,1]。
+
+    端点值 z0, z1 与端点导数 d0, d1 (对 s 的导数), 步长 h。解
+
+        z(s) = h00·z0 + h10·h·d0 + h01·z1 + h11·h·d1 = 0
+
+    在 (0, h) 内用 Newton 迭代(向量化), 通常 2~3 步收敛。
+
+    相比线性插值,精度由O(h²) 提升到 O(h⁴) —— 这是本函数存在的理由:
+    **必须在向量化状态下完成**, 逐交点重积分会击穿 v1.5.1 确立的性能红线
+    (那次实测: 线性插值 + 批量 = 0.015 s/点; 逐点重积分 = 3.2 s/点)。
+
+    Parameters
+    ----------
+    z0, z1 : (m,) 区间两端的截面函数值(已减 plane_val)
+    d0, d1 : (m,) 两端对时间 t 的导数
+    h      : float 步长
+
+    Returns
+    -------
+    (m,) 归一化偏移 frac, 落在 [0, 1]
+    """
+    z0 = np.asarray(z0, dtype=float)
+    z1 = np.asarray(z1, dtype=float)
+    d0 = np.asarray(d0, dtype=float) * h      # 对s 的导数
+    d1 = np.asarray(d1, dtype=float) * h
+    scale = np.maximum(np.abs(z0), np.abs(z1))
+    scale = np.where(scale > 0.0, scale, 1.0)
+    s = z0 / (z0 - z1)                        # 线性初值(等价于 frac)
+    s = np.clip(s, 0.0, 1.0)
+    for _ in range(12):
+        s2 = s * s
+        s3 = s2 * s
+        # Hermite 基函数
+        h00 = 2 * s3 - 3 * s2 + 1
+        h10 = s3 - 2 * s2 + s
+        h01 = -2 * s3 + 3 * s2
+        h11 = s3 - s2
+        f = h00 * z0 + h10 * d0 + h01 * z1 + h11 * d1
+        df = (6 * s2 - 6 * s) * z0 + (3 * s2 - 4 * s + 1) * d0 + \
+             (-6 * s2 + 6 * s) * z1 + (3 * s2 - 2 * s) * d1
+        # 收敛判据: 残差相对区间尺度
+        step = np.where(np.abs(df) > 1e-14 * scale, -f / np.where(
+            np.abs(df) > 1e-14 * scale, df, 1.0), 0.0)
+        s = np.clip(s + step, 0.0, 1.0)
+        if np.all(np.abs(step) < 1e-13):
+            break
+    return s
 
 
 # ======================================================================
@@ -376,23 +466,6 @@ def bifurcation(system, scan_param, p_start, p_end, n_steps,
     else:
         groups = [ic0]
     multi = len(groups) > 1
-
-    # ---- 分数阶系统: α 与 a/b/c/d 均走真 Caputo PECE 积分 ----
-    # α=1 (is_fractional=False) 自动落到下面的整数阶 rk4 路径, 与旧版一致。
-    if getattr(system, "is_fractional", False):
-        from . import fengine
-        if fengine.is_alpha_name(scan_param):
-            a_start = max(float(p_start), 0.05)   # 避开 α→0 的 Caputo 奇异位
-            return fengine.alpha_bifurcation(
-                system, a_start, float(p_end), n_steps, ic=ic,
-                t_trans=t_trans, t_win=t_win, dt=dt, plane_var=plane_var,
-                plane_val=plane_val, direction=direction,
-                record_var=record_var, token=token)
-        return fengine.param_bifurcation(
-            system, scan_param, p_start, p_end, n_steps, ic=ic,
-            t_trans=t_trans, t_win=t_win, dt=dt, plane_var=plane_var,
-            plane_val=plane_val, direction=direction, record_var=record_var,
-            token=token, ic_multi=ic_multi, mode=mode, method=method)
 
     if mode == "continuation":
         xs, ys = [], []
@@ -576,34 +649,6 @@ def bifurcation(system, scan_param, p_start, p_end, n_steps,
 
 
 # ======================================================================
-def warmup_kernels(system):
-    """预编译本系统的 numba 整循环核(积分 + Lyapunov), 消除首次调用的 JIT 等待。
-
-    失败静默返回(回退 lambdify 路径仍完全可用)。建议放在后台线程调用,
-    避免阻塞 GUI; 之后主线程首次使用相关功能即可直接命中已编译缓存。
-    """
-    try:
-        from . import _accel
-        if not _accel._have_numba():
-            return
-        # 积分核(定步长 RK4 整循环)
-        k = _accel.make_integrator(system)
-        if k is not None and k.traj is not None:
-            S0 = np.zeros((1, system.dim), dtype=float)
-            P = _normalize_P(system, None, 1)
-            k.traj(np.ascontiguousarray(S0, dtype=float),
-                   np.ascontiguousarray(P, dtype=float), 0.005, 32)
-        # Lyapunov 核(状态 + Jacobian + 切空间 + QR, 编译最慢, 优先预热)
-        lk = _accel.make_lyap_kernel(system)
-        if lk is not None and lk.traj is not None:
-            S0 = np.zeros((1, system.dim), dtype=float)
-            P = _normalize_P(system, None, 1)
-            lk.traj(np.ascontiguousarray(S0, dtype=float),
-                    np.ascontiguousarray(P, dtype=float), 0.005, 16, 16)
-    except Exception:
-        pass
-
-
 # 4. Lyapunov 指数谱(批量 + 自动 Jacobian)
 # ======================================================================
 def lyapunov_spectrum(system, scan_param=None, p_start=None, p_end=None,
