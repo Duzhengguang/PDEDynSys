@@ -58,3 +58,36 @@ def test_odesystem_parses():
     assert sysm.dim == 3, f"维度应为 3, 实际 {sysm.dim}"
 
 
+# ---------------------------------------------------------------- 静态防护
+@pytest.mark.smoke
+def test_no_name_collision():
+    """run_gui.py 不得有同名方法重复定义 / 控件跨面板写入
+
+    这类冲突**编译期无警告**(Python 后定义覆盖先定义),
+    只会表现为"某个面板莫名其妙失效", 历史上真出过事故。
+    """
+    import subprocess
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from conftest import PYTHON, PROJECT_ROOT
+    script = PROJECT_ROOT / "verify_no_name_collision.py"
+    if not script.exists():
+        pytest.skip("verify_no_name_collision.py 不在项目根")
+    p = subprocess.run([PYTHON, str(script), "--all"],
+                       capture_output=True, text=True, timeout=180)
+    assert "ALL PASS" in (p.stdout or ""), (
+        "检测到命名冲突:\n" + (p.stdout or "")[-2500:])
+
+
+@pytest.mark.smoke
+def test_cross_version_consistency():
+    """四版引擎文件一致性(整文件复制的模块必须字节相同)"""
+    import subprocess
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from conftest import PYTHON, PROJECT_ROOT
+    script = PROJECT_ROOT / "verify_cross_version.py"
+    if not script.exists():
+        pytest.skip("verify_cross_version.py 不在项目根")
+    p = subprocess.run([PYTHON, str(script)],
+                       capture_output=True, text=True, timeout=180)
+    assert "ALL PASS" in (p.stdout or ""), (
+        "跨版引擎不一致:\n" + (p.stdout or "")[-2500:])
