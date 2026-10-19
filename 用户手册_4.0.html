@@ -1,0 +1,1117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DynAnaSys 4.0 用户手册 — 时滞 + 偏微分（功能最全）</title>
+<style>
+:root {
+  --fg:#1f2328; --bg:#ffffff; --muted:#59636e; --line:#d1d9e0;
+  --accent:#0969da; --code-bg:#f6f8fa; --th-bg:#f6f8fa;
+}
+* { box-sizing: border-box; }
+body {
+  margin:0; padding:0; background:var(--bg); color:var(--fg);
+  font-family: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC",
+               "Hiragino Sans GB", sans-serif;
+  font-size: 15px; line-height: 1.75;
+}
+.wrap { max-width: 980px; margin: 0 auto; padding: 32px 24px 96px; }
+h1 { font-size: 1.9em; margin: 0 0 .2em; padding-bottom: .35em;
+     border-bottom: 2px solid var(--line); }
+h2 { font-size: 1.45em; margin: 2em 0 .6em; padding-bottom: .3em;
+     border-bottom: 1px solid var(--line); }
+h3 { font-size: 1.18em; margin: 1.6em 0 .5em; }
+h4 { font-size: 1.02em; margin: 1.3em 0 .4em; color: var(--muted); }
+h5 { font-size: .95em; margin: 1.1em 0 .3em; color: var(--muted); }
+p { margin: .6em 0; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code {
+  background: var(--code-bg); padding: .15em .4em; border-radius: 4px;
+  font-family: "Cascadia Mono", Consolas, "Courier New", monospace;
+  font-size: .9em;
+}
+pre {
+  background: var(--code-bg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 14px 16px; overflow-x: auto; line-height: 1.5;
+}
+pre code { background: none; padding: 0; font-size: .88em; }
+table { border-collapse: collapse; width: 100%; margin: 1em 0;
+        font-size: .93em; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 7px 11px; text-align: left;
+         vertical-align: top; }
+th { background: var(--th-bg); font-weight: 600; white-space: nowrap; }
+tr:nth-child(2n) td { background: #fafbfc; }
+blockquote {
+  margin: 1em 0; padding: .7em 1em; border-left: 4px solid var(--accent);
+  background: #f6f9ff; color: var(--muted);
+}
+blockquote p { margin: .3em 0; }
+hr { border: none; border-top: 1px solid var(--line); margin: 2.5em 0; }
+ul, ol { padding-left: 1.6em; }
+li { margin: .25em 0; }
+.nav {
+  position: sticky; top: 0; z-index: 10; background: var(--bg);
+  border-bottom: 1px solid var(--line); padding: 10px 0; margin-bottom: 8px;
+}
+.nav a { margin-right: 14px; font-size: .9em; font-weight: 500; }
+.nav a.on { color: var(--accent); font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav class="nav"><a href="用户手册_1.0.html">1.0 整数阶动力系统</a> <a href="用户手册_2.0.html">2.0 分数阶动力系统</a> <a href="用户手册_3.0.html">3.0 分数阶 + 随机</a> <a href="用户手册_4.0.html" class="on">4.0 时滞 + 偏微分（功能最全）</a></nav>
+<h1 id="dynanasys-40">DynAnaSys 4.0 用户手册</h1>
+<blockquote>
+<p><strong>版本</strong> v4.18.0 ｜ <strong>定位</strong> 时滞（DDE）+ 偏微分（PDE）扩展版 —— 功能最全 ｜ <strong>日期</strong> 2026-10-19</p>
+<p>本版是 <strong>3.0 分数阶+随机</strong> 的超集，四类系统<strong>全集</strong>：<br />
+整数阶 ODE + Caputo 分数阶 FDE + 随机 SDE + <strong>时滞 DDE</strong> + <strong>偏微分 PDE-lite</strong>。<br />
+新增 DDE 特征根与时滞分岔、PDE 线法离散与平衡点延拓。<br />
+<strong>建议</strong>：不确定该用哪版就用这一版。</p>
+</blockquote>
+<hr />
+<h2 id="_1">目录</h2>
+<ol>
+<li><a href="#1-快速上手">快速上手</a></li>
+<li><a href="#2-界面总览">界面总览</a></li>
+<li><a href="#3-方程写法">方程写法</a></li>
+<li><a href="#4-功能页详解">功能页详解</a>（含 §4.4 分数阶分析）</li>
+<li><a href="#5-预设系统库">预设系统库</a></li>
+<li><a href="#6-出图与投稿">出图与投稿</a></li>
+<li><a href="#7-会话与文件">会话与文件</a></li>
+<li><a href="#8-命令行批处理">命令行批处理</a></li>
+<li><a href="#9-常见问题">常见问题</a></li>
+<li><a href="#10-附录算法原理">附录：算法原理</a></li>
+</ol>
+<hr />
+<h2 id="1">1. 快速上手</h2>
+<h3 id="11">1.1 环境要求</h3>
+<table>
+<thead>
+<tr>
+<th>项目</th>
+<th>要求</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Python</td>
+<td>3.10 及以上（开发环境 3.14.4）</td>
+</tr>
+<tr>
+<td>必需依赖</td>
+<td><code>numpy</code> <code>scipy</code> <code>sympy</code> <code>matplotlib</code></td>
+</tr>
+<tr>
+<td>可选加速</td>
+<td><code>numba</code>（有则积分快约三个数量级，无则自动回退）</td>
+</tr>
+<tr>
+<td>图形界面</td>
+<td>需要 <code>tkinter</code>（Windows/macOS 的官方 Python 自带）</td>
+</tr>
+</tbody>
+</table>
+<p>安装依赖：</p>
+<pre><code class="language-bat">python -m pip install numpy scipy sympy matplotlib
+</code></pre>
+<h3 id="12">1.2 启动</h3>
+<pre><code class="language-bat">cd D:\DZG\dynanasys4.0\dynsys13
+python run_gui.py
+</code></pre>
+<h3 id="13">1.3 五个步骤出第一张图</h3>
+<ol>
+<li><strong>系统定义</strong>页 —— 在方程区输入方程组</li>
+<li>点 <strong>「识别参数」</strong> —— 程序自动扫描出参数名</li>
+<li>填<strong>参数值</strong>与<strong>初值</strong></li>
+<li>勾选要的分析项（如「时序图」「相平面图」）</li>
+<li>点顶部或底部的绿色 <strong>▶ 运行分析</strong></li>
+</ol>
+<p>出图后，点 <strong>「保存所有图片」</strong> 可把当前所有图一次性导出到指定文件夹（PNG + 同名 SVG）。</p>
+<hr />
+<h2 id="2">2. 界面总览</h2>
+<h3 id="21">2.1 十个页签</h3>
+<table>
+<thead>
+<tr>
+<th>页签</th>
+<th>回答什么问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>系统定义</strong></td>
+<td>方程、参数、初值、预设库</td>
+</tr>
+<tr>
+<td><strong>基础性分析</strong></td>
+<td>时序图、相图、相轨迹、平衡点、Lyapunov 指数、庞加莱截面（<strong>支持分数阶 Caputo 求解</strong>）</td>
+</tr>
+<tr>
+<td><strong>稳定性分析</strong></td>
+<td>Kaplan-Yorke 维数、吸引子盆、双参数扫描</td>
+</tr>
+<tr>
+<td><strong>周期性分析</strong></td>
+<td>周期区间表、分岔点定位、<strong>分支延拓</strong>（整数阶）、<strong>FDE 严格延续</strong>（分数阶）、<strong>α 分岔</strong></td>
+</tr>
+<tr>
+<td><strong>扩展分析</strong></td>
+<td>功率谱、分形维、双参数扫描</td>
+</tr>
+<tr>
+<td><strong>复杂性分析</strong></td>
+<td>信息论复杂度族、拓扑熵、0-1 检验、关联维、FNN、IAAFT</td>
+</tr>
+<tr>
+<td><strong>余维分岔</strong></td>
+<td>Hopf 一阶 Lyapunov 系数 l1、余维-2 分岔（cusp / Takens-Bogdanov / 广义 Hopf）、<strong>随机分岔 D/P</strong>（本版新增）</td>
+</tr>
+<tr>
+<td><strong>同宿 / 异宿轨检测</strong></td>
+<td>不动点分类、不稳定流形外推、同宿/异宿轨自动检出、<strong>B5 时滞 DDE</strong>、<strong>B6 偏微分 PDE-lite</strong>（本版新增）</td>
+</tr>
+<tr>
+<td><strong>绘图设置</strong></td>
+<td>全局样式基准 + 逐图类型坐标轴 + 逐初值点曲线</td>
+</tr>
+<tr>
+<td><strong>通用计算</strong></td>
+<td>Python 交互计算台（ODE/BVP/DDE/SDE/PDE/符号/拉普拉斯/复 ODE/刚性）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="22">2.2 两个运行按钮</h3>
+<p>顶部工具栏与窗口底部各有一个绿色 <strong>▶ 运行分析</strong>，功能相同。计算中按钮变灰，旁边红色 <strong>「停止」</strong> 可中止。</p>
+<h3 id="23">2.3 分析结果列表</h3>
+<p>所有产出的图都进入右侧 <strong>「分析结果」</strong> 列表。点列表项可查看大图；<strong>同名图会自动替换</strong>而非重复累积。</p>
+<hr />
+<h2 id="3">3. 方程写法</h2>
+<h3 id="31">3.1 基本格式</h3>
+<p>每行一个方程，左端支持三种记号：</p>
+<pre><code>dx/dt = a*y*z
+dy/dt = b*(x-y) + c*x*z
+dz/dt = d*(1-x*y)
+</code></pre>
+<p>也支持 <code>x' = ...</code>、<code>x. = ...</code>，或<strong>只写右端</strong>（按顺序对应变量）：</p>
+<pre><code>a*y*z
+b*(x-y) + c*x*z
+d*(1-x*y)
+</code></pre>
+<h3 id="32">3.2 变量与参数</h3>
+<ul>
+<li><strong>变量</strong>默认 <code>x, y, z, w</code>，可在界面修改（任意名字，如 <code>u, v, w, q</code>）</li>
+<li><strong>参数</strong>由程序自动识别（方程中除变量与 <code>t</code> 之外的符号）</li>
+<li>乘方写 <code>x**3</code> 或 <code>x^3</code> 均可（照顾 Maple/Octave 习惯）</li>
+<li>方程中出现 <code>t</code> 即自动按<strong>非自治系统</strong>处理</li>
+</ul>
+<h3 id="33">3.3 支持的函数</h3>
+<pre><code>sin cos tan sinh cosh tanh exp log ln sqrt abs sign
+atan asin acos atan2 floor ceil heaviside max min
+</code></pre>
+<p>常量：<code>pi</code>、<code>e</code></p>
+<h3 id="34">3.4 命名限制</h3>
+<p>参数名可自由选取。<code>gamma</code>、<code>beta</code>、<code>delta</code>、<code>N</code>、<code>S</code> 这类与 sympy 内置对象同名的标识符<strong>也会按参数处理</strong>（程序在解析前先做符号预绑定）。</p>
+<p>唯一限制：<strong>不能用 Python 保留字</strong>（<code>lambda</code>、<code>for</code>、<code>if</code>、<code>in</code> 等）。误用时界面会提示改名。</p>
+<h3 id="35">3.5 支持的维度</h3>
+<p>2 ~ 8 维。默认变量名只到 <code>w</code>（4 个），更高维需手动指定变量名。</p>
+<hr />
+<h2 id="4">4. 功能页详解</h2>
+<h3 id="41">4.1 基础性分析</h3>
+<table>
+<thead>
+<tr>
+<th>分析项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时序图</td>
+<td>各分量 x(t) 曲线</td>
+</tr>
+<tr>
+<td>相平面图</td>
+<td>任意两分量的相图（3 维系统可出 3 张）</td>
+</tr>
+<tr>
+<td>相轨迹图</td>
+<td>三维空间轨迹</td>
+</tr>
+<tr>
+<td>平衡点</td>
+<td>求不动点并按特征值分类（汇/鞍/源/中心）</td>
+</tr>
+<tr>
+<td>Lyapunov 指数</td>
+<td>Benettin 算法算最大指数；λ₁&lt;0 稳定、&gt;0 混沌</td>
+</tr>
+<tr>
+<td>庞加莱截面</td>
+<td>轨迹穿越指定平面时的记录量，见 §4.2</td>
+</tr>
+</tbody>
+</table>
+<h3 id="42">4.2 庞加莱截面（重点）</h3>
+<p><strong>原理</strong>：周期 n 轨恰好与截面交于 n 个不同的点。因此交点聚类的簇数就是周期数。</p>
+<p><strong>设置</strong>：<br />
+- <strong>截面变量</strong>：用哪个分量定义平面（3 维系统通常选 <code>z</code>）<br />
+- <strong>截面值</strong>：如 <code>z = 0</code><br />
+- <strong>穿越方向</strong>：上行 / 下行 / 双向<br />
+- <strong>记录变量</strong>：交点处记录哪个分量（通常选 <code>x</code>）<br />
+- <strong>瞬态 / 采样时长 / 步长</strong>：<code>dt</code> 现在<strong>真正传给积分器</strong>（v1.5.1 修复，此前只影响输出点数）</p>
+<p><strong>精度</strong>：穿越时刻采用<strong>三次 Hermite 事件定位</strong>——用区间两端的解析导数 <code>dz/dt</code> 做插值 + 向量化 Newton 迭代，定位精度 O(dt⁴)。若需与旧结果对比，API 层可用 <code>event="linear"</code> 切回线性插值。</p>
+<blockquote>
+<p><strong>实现说明</strong>：全部交点一次性向量化求解，不逐点重积分。这是 v1.5.1 那次提速 50~185 倍的关键，切勿改回逐交点循环。</p>
+</blockquote>
+<h3 id="43">4.3 周期性分析</h3>
+<p>三个引擎，分工明确：</p>
+<h4 id="1_1">引擎① —— 扫描（几何法）</h4>
+<p>在参数区间上均匀扫描，每个参数点求庞加莱截面交点并做<strong>单连接聚类</strong>，簇数即周期数。</p>
+<p>输出<strong>周期区间表</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>参数区间</th>
+<th>类型</th>
+<th>稳定不动点 max Re λ</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>[0.00, 1.24]</td>
+<td>周期1</td>
+<td>−1.000</td>
+</tr>
+<tr>
+<td>[1.24, 3.82]</td>
+<td>周期2</td>
+<td>—</td>
+</tr>
+<tr>
+<td>...</td>
+<td>...</td>
+<td>...</td>
+</tr>
+</tbody>
+</table>
+<h4 id="2-newton-floquet">引擎② —— 精确定位（Newton 打靶 + Floquet）</h4>
+<p>对扫描出的每个候选分岔点做精确定位，给出精确分岔位置与类型：</p>
+<ul>
+<li><strong>倍周期</strong> —— Floquet 乘子 μ = −1</li>
+<li><strong>鞍结</strong> —— μ = +1 且非线性系数 a ≠ 0</li>
+<li><strong>Neimark-Sacker</strong> —— 复乘子模为 1</li>
+<li><strong>Hopf</strong> —— 一对乘子共轭且模为 1</li>
+</ul>
+<p>可勾选「仅可信段」只处理稳定区间内的分岔（避开噪声误报）。</p>
+<h4 id="3-keller">引擎③ —— 平衡点分支延拓（Keller 伪弧长）</h4>
+<blockquote>
+<p>位于本页底部的<strong>可折叠</strong>面板。点标题栏展开。</p>
+</blockquote>
+<p><strong>为什么需要它</strong>：引擎①②都是<strong>网格扫描</strong>，有两个本质局限：</p>
+<ol>
+<li><strong>盲区</strong> —— 折点附近平衡点成对出现（一个稳定一个不稳定），网格点若落在两支之间的空隙，该参数值会被整段跳过；</li>
+<li><strong>跳变</strong> —— 分支在 μ 上折返时，扫描得到的曲线是断开的，无法连成完整分支。</li>
+</ol>
+<p>伪弧长法以<strong>弧长 s</strong> 而非 μ 为步进参数，天然可以越过折点。</p>
+<p><strong>设置</strong>：<br />
+- <strong>延续参数</strong>（下拉，自动列出系统参数）<br />
+- <strong>起点 μ / 终点 μ</strong> —— 延拓从起点出发朝终点一侧前进，<strong>越过终点即停</strong>；中途遇折点会自然折返，属预期行为<br />
+- <strong>平衡点初值</strong> —— 留空则取当前初值；可填 <code>1.0, 0.0</code> 形式<br />
+- <strong>弧长步长</strong> —— 初始与最大步长（默认 0.02）<br />
+- <strong>最大驻点</strong> —— 防止无限延拓（默认 400）</p>
+<p><strong>输出</strong>四类局部分岔点，每类都用 Illinois 假位法在弧长括号上求精确根：</p>
+<table>
+<thead>
+<tr>
+<th>类型</th>
+<th>判据</th>
+<th>附带信息</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>折点 fold</strong></td>
+<td>切向量 μ 分量 τ_μ 变号</td>
+<td>正规型二次系数 a = ½wᵀH(v,v)</td>
+</tr>
+<tr>
+<td><strong>分支点 branch point</strong></td>
+<td>det J 变号但分支不折返</td>
+<td>特征值</td>
+</tr>
+<tr>
+<td><strong>Hopf</strong></td>
+<td>复特征对最大实部变号</td>
+<td>频率 ω、<strong>一阶 Lyapunov 系数 l1</strong>、超临界/亚临界</td>
+</tr>
+<tr>
+<td><strong>零特征值点</strong></td>
+<td>实特征值穿越 0</td>
+<td>穿越的特征值</td>
+</tr>
+</tbody>
+</table>
+<p><strong>图件</strong>：<br />
+- 分岔图 μ–x（每个分量一张）<br />
+- 分支稳定性图 max Re λ 沿分支的变化<br />
+- 切向量 τ_μ（折点判据的直接可视化）</p>
+<p><strong>数值标定</strong>（<code>verify_continuation.py</code>，38 项全通过）：双折点 S 形分支 <code>a = x³−x</code> 的两个折点位置误差 <strong>4×10⁻¹²</strong>，二次系数精确等于 ∓√3，分支残差 7.8×10⁻¹²。</p>
+<blockquote>
+<p><strong>l1 约定</strong>：采用 Kuznetsov 归一化，即 <code>l1 = 2s</code>（其中 s 是径向 Hopf 的 <code>ṙ = μr + s·r³</code> 系数）。故 <code>s = −1</code> 的径向 Hopf 对应 <code>l1 = −2</code>，不是 −1。</p>
+</blockquote>
+<h3 id="44-caputo">4.4 分数阶分析（Caputo · 本版核心）</h3>
+<h4 id="441">4.4.1 方程写法</h4>
+<p>分数阶系统用 <code>D^α x = ...</code> 或 <code>dx/dt^α = ...</code> 标注阶数：</p>
+<pre><code>dx/dt^0.9 = a*y*z - x
+dy/dt^0.9 = b*(x-y) + c*x*z
+dz/dt^0.9 = d*(1-x*y)
+</code></pre>
+<p>所有方程<strong>必须同阶</strong>（commensurate）。阶数 α ∈ (0, 1]，<code>α = 1</code> 时退化为整数阶。</p>
+<p>界面上填阶数后，「识别参数」会把 α 也列入参数表。</p>
+<h4 id="442">4.4.2 数值方案</h4>
+<table>
+<thead>
+<tr>
+<th>环节</th>
+<th>方案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>导数定义</td>
+<td><strong>Caputo</strong></td>
+</tr>
+<tr>
+<td>数值格式</td>
+<td><strong>PECE</strong>（Predictor–Evaluator–Corrector）</td>
+</tr>
+<tr>
+<td>初值处理</td>
+<td>平移 <code>y = y₀ + z</code>（非凸起）</td>
+</tr>
+<tr>
+<td>记忆核权重</td>
+<td>预计算表 <code>pece_weight_table</code></td>
+</tr>
+<tr>
+<td>GL 公式</td>
+<td><code>gl_coeffs</code>（Gauss-Laguerre，用于理论分析）</td>
+</tr>
+</tbody>
+</table>
+<p><strong>为什么用 PECE 而非直接求导</strong>：Caputo 导数含积分项 <code>I^α f(t)</code>，PECE 用预测–校正–误差估计三步把隐式关系解开，兼顾精度与效率。权重表预计算后每步只需 O(1) 查表。</p>
+<p><strong>为什么初值要平移</strong>：分数阶方程在 <code>t=0</code> 处导数可能奇异（<code>t^{α−1}</code> 形式），直接以 <code>y₀</code> 起步数值不稳。用 <code>y = y₀ + z</code> 把初值移到"已减去"的位置，避开这个奇性。</p>
+<blockquote>
+<p>⚠️ <strong>整数阶方法对分数阶失效</strong>：分数阶系统的 Lyapunov 指数不能用整数阶的 Benettin 算法。本版用<strong>增广记忆 Benettin 算法</strong>，把历史记忆一并纳入正交化。</p>
+</blockquote>
+<h4 id="443-matignon">4.4.3 稳定性判据（Matignon）</h4>
+<p>平衡点 <code>x*</code> 渐近稳定 ⟺ Jacobian <code>J = ∂f/∂x</code> 的全部特征值满足</p>
+<pre><code>|arg λⱼ| &gt; απ/2
+</code></pre>
+<p>等价写成</p>
+<pre><code>α &lt; α*(μ) := min_j 2|arg λⱼ| / π
+</code></pre>
+<p><strong>α 越小稳定扇区越窄、系统越容易失稳。</strong> 所以 <code>α*(μ)</code> 是 (μ, α) 平面上的<strong>分岔曲线</strong>；对固定 α，分岔参数值就是 <code>α*(μ) = α</code> 的点。</p>
+<h4 id="444">4.4.4 α 分岔分析</h4>
+<p><strong>基础性分析</strong>页可把 <strong>α 本身</strong>作为扫描参数（参数下拉里会多出「α」选项），直接观察：</p>
+<ul>
+<li>时序图随 α 的演化</li>
+<li>相图从周期 → 混沌的变化</li>
+<li>平衡点稳定性</li>
+</ul>
+<p>α 扫描采用几何采样（逐点积分看形态），适合快速观察。</p>
+<blockquote>
+<p>若要<strong>严格</strong>定位分岔参数值，用下面的 FDE 严格延续（延拓法），而非 α 网格扫描。</p>
+</blockquote>
+<h4 id="445-fde-a1">4.4.5 FDE 严格延续（A1 · 分数阶伪弧长延拓）</h4>
+<p><strong>位置</strong>：周期性分析页，引擎③ 旁边。</p>
+<p><strong>理论依据</strong>：</p>
+<ol>
+<li>
+<p><strong>平衡点条件与 α 无关</strong>。常值解要求 <code>ᴄD^α x ≡ 0</code>，即 <code>f(x*, μ) = 0</code> —— 与整数阶完全相同。因此 (μ, x*) 空间里的平衡点分支 Γ 就是整数阶那条分支，<strong>α 只通过稳定性进入分析</strong>。这正是能把整数阶伪弧长延拓用过来的理论依据。</p>
+</li>
+<li>
+<p><strong>分岔点有两类</strong>：</p>
+</li>
+<li><strong>折点 fold</strong> —— 实特征值穿越 0。折点位置<strong>与 α 无关</strong>（该处 α*→0）。</li>
+<li><strong>α 分岔点</strong> —— <code>α*(μ) = α</code>（用户阶数）。复特征值情形即"分数阶 Hopf"：α&lt;1 时边界 <code>|arg λ| = απ/2 &lt; π/2</code> 要求 <code>Re λ &gt; 0</code>，故<strong>失稳早于</strong>整数阶 Hopf 点。</li>
+<li><em><em>Hopf 点（α</em>=1）</em>* —— 一对复特征值穿越虚轴，分数阶结论退化为整数阶 Hopf，可继续算 l1 判超/亚临界。</li>
+<li>
+<p><strong>分支点 branch point</strong> —— det J 变号但分支不折返。</p>
+</li>
+<li>
+<p><strong>算法</strong>与整数阶完全一致（Keller 伪弧长 + 带边 Newton + Illinois 求精），只是测试函数多了 <code>α*(μ) − α</code>。</p>
+</li>
+</ol>
+<p><strong>输出</strong>：<code>(μ, α)</code> 平面上的分岔曲线 —— 这正是分数阶系统的核心图。</p>
+<blockquote>
+<p><strong>已知边界</strong>：<br />
+- 只做<strong>平衡点分支</strong>。分数阶极限环分支的严格延拓需要带记忆的周期轨 BVP 求解器，不在本模块范围。<br />
+- Matignon 判据对**同阶（commensurate）*<em>系统严格成立；非同阶系统会给出警告，此时 α</em> 仅作参考。</p>
+</blockquote>
+<h4 id="446">4.4.6 与整数阶延拓的选用</h4>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>引擎③ <code>cont.py</code>（整数阶）</th>
+<th>FDE 严格延续（分数阶）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>分析对象</td>
+<td>平衡点分支</td>
+<td>平衡点分支 + α 分岔曲线</td>
+</tr>
+<tr>
+<td>稳定性判据</td>
+<td>经典特征值实部</td>
+<td><strong>Matignon</strong> <code>\|arg λ\| &gt; απ/2</code></td>
+</tr>
+<tr>
+<td>额外输出</td>
+<td>—</td>
+<td><em><em>α</em>(μ) 分岔曲线</em>*</td>
+</tr>
+<tr>
+<td>适用</td>
+<td>α = 1</td>
+<td>0 &lt; α ≤ 1</td>
+</tr>
+</tbody>
+</table>
+<p>两者都可用。若研究涉及 α 分岔，必须用后者。</p>
+<h3 id="45-sde">4.5 随机分析（SDE · 本版核心）</h3>
+<h4 id="451">4.5.1 方程写法</h4>
+<p>在方程右侧加噪声项 <code>sigma*dW</code>：</p>
+<pre><code>dx/dt = a*y*z - x + sigma*dW
+dy/dt = b*(x-y) + c*x*z
+dz/dt = d*(1-x*y)
+</code></pre>
+<p>多维噪声写成 <code>sigma1*dW1 + sigma2*dW2</code>。</p>
+<p><strong><code>dW</code> 是噪声项而非参数</strong> —— 它代表 Wiener 增量的随机实现，程序会自动处理，不要在参数表里给它赋值。</p>
+<h4 id="452">4.5.2 随机积分格式</h4>
+<table>
+<thead>
+<tr>
+<th>格式</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Euler-Maruyama</strong>（默认）</td>
+<td>一阶强收敛，实现简单</td>
+</tr>
+<tr>
+<td><strong>Milstein</strong></td>
+<td>1.5 阶强收敛，适合非 Lipschitz 系数</td>
+</tr>
+<tr>
+<td><strong>Heun</strong></td>
+<td>预积分+校正，弱精度更高</td>
+</tr>
+</tbody>
+</table>
+<p><code>simulate()</code> 跑单条轨迹；<code>simulate_mc()</code> 跑蒙特卡洛系综（多次实现求统计量）。</p>
+<h4 id="453-lyapunov">4.5.3 随机 Lyapunov 指数（重要约定）</h4>
+<p><strong>加性噪声不改变 Lyapunov 指数。</strong></p>
+<p>以线性 SDE <code>dx = a·x·dt + b·dW</code> 为例，其 λ₁ = a，与噪声强度 b 无关。本程序已用此结论标定验证。</p>
+<p>因此：<br />
+- λ₁ &lt; 0 → 系统<strong>几乎必然稳定</strong>（无论噪声多大）<br />
+- λ₁ = 0 → 临界<br />
+- λ₁ &gt; 0 → <strong>随机不稳定</strong>（随机动力学不稳定，非确定性混沌）</p>
+<blockquote>
+<p>⚠️ 注意与确定性混沌区分：确定性系统 λ₁&gt;0 通常意味着存在奇异吸引子；而<strong>加性</strong>噪声系统的 λ₁&gt;0 只意味着随机不稳定，不一定有分形吸引子。</p>
+</blockquote>
+<h4 id="454-a2-d-p-">4.5.4 随机分岔分析（A2 · D-分岔与 P-分岔）</h4>
+<p><strong>位置</strong>：余维分岔页，「随机分岔 D / P」面板。</p>
+<p>随机系统的分岔分两类，与确定性系统根本不同：</p>
+<h5 id="d-">D-分岔（动力学分岔 / 随机不稳定）</h5>
+<p>最大 Lyapunov 指数 λ₁ 随参数<strong>变号</strong> —— λ₁ 从负穿越到正，系统从"几乎必然稳定"变为"随机不稳定"。</p>
+<p><strong>算法</strong>：<br />
+1. 粗扫描参数区间，记录 λ₁(p)<br />
+2. 找 λ₁ 变号的区间<br />
+3. 用 <strong>Illinois 假位法</strong>在该区间内精确求根 λ₁(p*) = 0</p>
+<p><strong>输出</strong>：随机分岔点 p*、变号区间、迭代次数。</p>
+<h5 id="p-">P-分岔（拓扑分岔 / 不变测度形状突变）</h5>
+<p><strong>不变测度</strong>的形状发生突变 —— 例如双峰变单峰。这是<strong>随机特有</strong>的现象，确定性系统没有对应物。</p>
+<p><strong>经典算例</strong>：双势阱 <code>dx = (x − x³)dt + σdW</code><br />
+- 弱噪声（σ 小）：不变测度<strong>双峰</strong>（两个吸引盆）<br />
+- 强噪声（σ 大）：不变测度<strong>单峰</strong>（噪声抹平了双阱结构）<br />
+- 转变约在 <strong>σ ≈ 1.58</strong></p>
+<p><strong>算法</strong>：<br />
+1. 在参数区间上采样<br />
+2. 每个参数点跑蒙特卡洛系综（可设 <code>n_mc</code> 系综成员数）<br />
+3. 计算不变测度统计量：方差 / 偏度 / 峰度 / <strong>双峰指示</strong><br />
+4. 找统计量跌破阈值的点，首次跌破处线性插值</p>
+<p><strong>双峰指示的鲁棒化</strong>（重要）：直接数直方图峰会把宽分布的计数噪声误判为双峰。本程序做了两处处理：<br />
+- 直方图做 <strong>5 点均匀平滑</strong><br />
+- 要求两峰相隔<strong>至少 5 个 bin</strong></p>
+<h4 id="455-a2">4.5.5 A2 面板设置</h4>
+<table>
+<thead>
+<tr>
+<th>控件</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>分岔类型</td>
+<td>D-分岔 / P-分岔</td>
+</tr>
+<tr>
+<td>扫描参数</td>
+<td>下拉，自动列出参数</td>
+</tr>
+<tr>
+<td>参数区间</td>
+<td><code>起 止</code></td>
+</tr>
+<tr>
+<td>采样点数</td>
+<td>粗扫描点数</td>
+</tr>
+<tr>
+<td>蒙特卡洛成员数</td>
+<td>P-分岔用（默认 800~3000）</td>
+</tr>
+<tr>
+<td>瞬态 / 采样时长 / 步长</td>
+<td>数值积分设置</td>
+</tr>
+<tr>
+<td>统计量选择</td>
+<td>方差 / 偏度 / 峰度 / 双峰指示</td>
+</tr>
+<tr>
+<td>记录变量</td>
+<td>P-分岔的不变测度变量</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>计算量提示</strong>：P-分岔需对每个参数点跑蒙特卡洛系综，比确定性分析慢得多。建议先用较少的 <code>n_mc</code> 粗定位，再对关键区域加密。</p>
+</blockquote>
+<p><strong>数值标定</strong>（<code>verify_sbifur.py</code>，10 项全通过）：<br />
+- D-分岔：线性 SDE <code>dx = a·x·dt + b·dW</code>，λ₁ = a 已知，分岔点 p* ≈ 0<br />
+- P-分岔：双势阱系统 σ=0.3 双峰指示 0.99、σ=2.0 双峰指示 0.017，扫描检出 σ ≈ 1.59 的转变候选</p>
+<h4 id="456">4.5.6 随机预设系统</h4>
+<p>6 个随机预设：</p>
+<table>
+<thead>
+<tr>
+<th>预设</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>随机捕食系统</td>
+<td>恐惧 + 修正 Holling-II 型</td>
+</tr>
+<tr>
+<td>随机广义 Sprott-C</td>
+<td>加性噪声</td>
+</tr>
+<tr>
+<td>几何布朗运动</td>
+<td>解析可校核</td>
+</tr>
+<tr>
+<td>随机 Van der Pol</td>
+<td>Itô 型，μ=2, σ=0.5</td>
+</tr>
+<tr>
+<td>随机 Duffing（双势阱）</td>
+<td>δ=0.2, σ=0.5 —— <strong>P-分岔的推荐算例</strong></td>
+</tr>
+<tr>
+<td>Ornstein-Uhlenbeck</td>
+<td>解析标定，θ=0.7, σ=1.3</td>
+</tr>
+</tbody>
+</table>
+<h3 id="46-b5-b6">4.6 时滞与偏微分（B5 / B6 · 本版核心）</h3>
+<h4 id="461-dde-b5">4.6.1 时滞微分方程（DDE · B5）</h4>
+<p><strong>位置</strong>：同宿 / 异宿轨检测页，「B5 · DDE 时滞模块」。</p>
+<h5 id="_2">方程写法</h5>
+<p>时滞用 <code>t - tau</code> 标注：</p>
+<pre><code>dx/dt = a*x(t) + b*x(t - tau)
+dy/dt = c*y(t) + d*x(t - tau)
+</code></pre>
+<p><strong>多组时滞</strong>可写不同延迟：<code>x(t - tau1)</code>、<code>x(t - tau2)</code>。</p>
+<h5 id="_3">三个计算入口</h5>
+<table>
+<thead>
+<tr>
+<th>按钮</th>
+<th>功能</th>
+<th>算法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>求时滞积分</strong></td>
+<td>给定参数与初值历史，画时滞系统的相图/时序</td>
+<td>时滞求积</td>
+</tr>
+<tr>
+<td><strong>特征根求解</strong></td>
+<td>求 DDE 的特征根 λ（超越方程）</td>
+<td>Newton 迭代 + <strong>区间隔离</strong>（二分 + 回溯），保证不漏根</td>
+</tr>
+<tr>
+<td><strong>时滞分岔</strong></td>
+<td>沿参数延拓特征根，定位时滞分岔点</td>
+<td>伪弧长延拓</td>
+</tr>
+</tbody>
+</table>
+<h5 id="_4">为什么需要"区间隔离"</h5>
+<p>DDE 的特征方程 <code>det(λI − A − B·e^{−λτ}) = 0</code> 是<strong>超越方程</strong>，有无穷多根。朴素的 Newton 只收敛到初始猜测附近的根。</p>
+<p>本程序的做法：<br />
+1. 在复平面指定区域内<strong>粗扫描</strong><br />
+2. 用<strong>winding number（绕数）<strong>判断是否围住根<br />
+3. 对围住根的盒子做</strong>区间隔离</strong>（isolation），逐个收敛</p>
+<p>这样能保证<strong>不漏掉高阶不稳定根</strong> —— 这是 DDE 分析的关键，因为高阶根往往决定系统的稳定性。</p>
+<h5 id="_5">设置</h5>
+<table>
+<thead>
+<tr>
+<th>控件</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>延拓参数</td>
+<td>分岔参数名</td>
+</tr>
+<tr>
+<td>起点 / 终点 μ</td>
+<td>延拓区间</td>
+</tr>
+<tr>
+<td>时滞 τ</td>
+<td>延迟时间</td>
+</tr>
+<tr>
+<td>积分时长</td>
+<td>时滞积分的时长</td>
+</tr>
+<tr>
+<td>弧长步长</td>
+<td>延拓步长</td>
+</tr>
+<tr>
+<td>特征根区域</td>
+<td>求根的复平面范围</td>
+</tr>
+</tbody>
+</table>
+<p><strong>数值标定</strong>（<code>verify_dde.py</code>，46 项全通过）。</p>
+<h4 id="462-pde-lite-b6">4.6.2 偏微分方程（PDE-lite · B6）</h4>
+<p><strong>位置</strong>：同宿 / 异宿轨检测页，「B6 · PDE-lite（线法）」。</p>
+<h5 id="_6">适用范围</h5>
+<p>PDE-lite 面向<strong>反应-扩散型</strong>方程，采用**线法（Method of Lines）**离散：</p>
+<pre><code>∂u/∂t = D·∂²u/∂x² + f(u)
+</code></pre>
+<p>离散后化为<strong>大型 ODE 系统</strong>，再用 ODE 求解器积分。</p>
+<h5 id="_7">两个计算入口</h5>
+<table>
+<thead>
+<tr>
+<th>按钮</th>
+<th>功能</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>求平衡点</strong></td>
+<td>阻尼 Newton 求稳态（<code>_damped_newton</code> 带回溯）</td>
+</tr>
+<tr>
+<td><strong>平衡点延拓</strong></td>
+<td>伪弧长延拓平衡点分支</td>
+</tr>
+<tr>
+<td><strong>求时间演化</strong></td>
+<td>给初值算时空演化</td>
+</tr>
+</tbody>
+</table>
+<h5 id="_8">网格与离散</h5>
+<p>界面填空间区间、网格点数。程序自动构造 <strong>stencil（差分格式）</strong>，生成稀疏 Jacobian。</p>
+<p><strong>已知边界</strong>：<br />
+- 只支持<strong>线法</strong>，不支持有限元/有限体积<br />
+- 空间维数目前是 1 维<br />
+- 平衡点延拓用阻尼 Newton，对初值敏感</p>
+<p><strong>数值标定</strong>（<code>verify_pdelite.py</code>，46 项全通过）。</p>
+<h5 id="_9">三种系统的选择</h5>
+<table>
+<thead>
+<tr>
+<th>系统类型</th>
+<th>用哪一版</th>
+<th>引擎模块</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>整数阶 ODE</td>
+<td>1.0 / 2.0 / 3.0 / <strong>4.0</strong></td>
+<td><code>engine.py</code></td>
+</tr>
+<tr>
+<td>Caputo 分数阶 FDE</td>
+<td>2.0 / 3.0 / <strong>4.0</strong></td>
+<td><code>fractional.py</code> <code>fengine.py</code></td>
+</tr>
+<tr>
+<td>随机 SDE</td>
+<td>3.0 / <strong>4.0</strong></td>
+<td><code>sde.py</code> <code>sbifur.py</code></td>
+</tr>
+<tr>
+<td>时滞 DDE</td>
+<td><strong>4.0</strong></td>
+<td><code>dde.py</code></td>
+</tr>
+<tr>
+<td>偏微分 PDE</td>
+<td><strong>4.0</strong></td>
+<td><code>pdelite.py</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="47">4.7 复杂性分析</h3>
+<p><strong>信息论复杂度族</strong>（数据源可选 <code>x(t)</code> 或庞加莱返回映射）：<br />
+Shannon 熵、排列熵 PE、样本熵 SampEn、近似熵 ApEn、统计复杂度 C_JS、Lempel-Ziv LZ</p>
+<p><strong>拓扑熵专线</strong>：庞加莱返回映射 → 符号动力学 → 转移矩阵 → ln ρ</p>
+<p><strong>混沌量化三指标</strong>（v1.14 新增）：</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>方法</th>
+<th>解读</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>0-1 检验</strong></td>
+<td>Grassberger-Procaccia 相关的 GM 相关法</td>
+<td>K→0 周期性，K→1 混沌</td>
+</tr>
+<tr>
+<td><strong>关联维</strong></td>
+<td>Grassberger-Procaccia 维数</td>
+<td>D₂ ≈ 2.03 (Lorenz)、≈ 1.07 (正弦)</td>
+</tr>
+<tr>
+<td><strong>FNN</strong></td>
+<td>Kennel 双准则</td>
+<td>估计嵌入维数</td>
+</tr>
+<tr>
+<td><strong>IAAFT 替代数据</strong></td>
+<td>迭代幅度调整傅里叶变换</td>
+<td>相关系数 + PE 联合判别</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>重要提醒</strong>：<br />
+- 0-1 检验的 K 受 <strong>Pearson 相关界 [−1, 1] 限制</strong>，不会大于 1。相关系统 K 可以是负值（周期），强混沌 K→1。<br />
+- <strong>白噪声的 K 也→1</strong>，所以 K 接近 1 <strong>不能</strong>直接断言混沌，需配合 IAAFT 替代数据检验。<br />
+- IAAFT <strong>保持功率谱</strong>，因此对基于相关结构的 K 值几乎无判别力；用<strong>排列熵 PE</strong> 才有最强判别力。</p>
+</blockquote>
+<h3 id="48">4.8 余维分岔</h3>
+<p><strong>Hopf 一阶 Lyapunov 系数 l1</strong>：计算 Kuznetsov l1 并自动判定超临界（l1&lt;0）/ 亚临界（l1&gt;0）。已用径向 Hopf、Brusselator 解析真值标定。</p>
+<p><strong>余维-2 双参数扫描</strong>：在参数平面上扫描，自动分类三类余维-2 分岔：<br />
+- <strong>cusp</strong>（尖点）<br />
+- <strong>Takens-Bogdanov</strong>（双零特征值）<br />
+- <strong>广义 Hopf</strong>（Bautin，l1 = 0）</p>
+<h3 id="49">4.9 同宿 / 异宿轨检测</h3>
+<p><strong>原理</strong>：从鞍点沿不稳定流形外推，若外推轨道回到自身（或另一鞍点）的稳定流形，则存在同宿（异宿）连接。</p>
+<p><strong>判据</strong>：最小距离比 <code>q = d_min / eps</code>，q 越小越可信。</p>
+<p><strong>支持</strong>：<br />
+- 不动点自动分类（含<strong>鞍-焦点</strong> —— 复不稳定特征值对应 2 维不稳定螺旋平面）<br />
+- 3D 嵌入系统（如 Duffing 加 <code>dz/dt = −z</code>）的同宿轨检测<br />
+- 报告给出 q、d_min、各 eps 明细</p>
+<p><strong>数值标定</strong>：<code>verify_homoclinic.py</code> 30 项全通过，含 Duffing 解析真值（同宿 q_min ≈ 3.3×10⁻³）。</p>
+<h3 id="410-python">4.10 通用计算（Python 控制台）</h3>
+<p>内置 Python 交互计算台，17 项功能按钮覆盖：<br />
+ODE / BVP / DDE / SDE / PDE 求解、符号计算、拉普拉斯变换、复 ODE、刚性问题。</p>
+<p>脚本绘出的图会并入「分析结果」列表，不另开窗口。</p>
+<hr />
+<h2 id="5">5. 预设系统库</h2>
+<p>系统定义页顶部下拉框，<strong>40 个预设</strong>，按维度与主题组织。</p>
+<h3 id="_10">常用推荐</h3>
+<table>
+<thead>
+<tr>
+<th>预设</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>广义 Sprott-B</strong></td>
+<td>你的主课题系统，<code>c</code> 参数分岔图</td>
+</tr>
+<tr>
+<td><strong>Lorenz</strong></td>
+<td>经典混沌，参数 <code>r</code> 分岔</td>
+</tr>
+<tr>
+<td><strong>Van der Pol</strong></td>
+<td>极限环与弛豫振荡，<code>mu</code> 分岔</td>
+</tr>
+<tr>
+<td><strong>Duffing（受迫，非自治）</strong></td>
+<td>倍周期与 chaotic，<code>gamma</code> 分岔</td>
+</tr>
+<tr>
+<td><strong>Hénon</strong></td>
+<td>二维离散映射的连续类比</td>
+</tr>
+<tr>
+<td><strong>Chua 电路</strong></td>
+<td>双涡卷吸引子（分段线性）</td>
+</tr>
+<tr>
+<td><strong>Sprott A~S</strong></td>
+<td>20 个 Sprott 最小系统</td>
+</tr>
+</tbody>
+</table>
+<p>自定义方程可加进 <code>dynanasys/models.py</code> 的 <code>PRESETS</code> 列表，下次启动即在预设下拉框中可选。</p>
+<hr />
+<h2 id="6">6. 出图与投稿</h2>
+<h3 id="61">6.1 出版级默认设置</h3>
+<p>软件内置的绘图规范已按期刊要求调好：</p>
+<ul>
+<li><strong>精确像素 500×400</strong>（非英寸，避免不同 DPI 下的缩放差异）</li>
+<li><strong>图内文字一律英文</strong>（避免 Times New Roman 下中文变豆腐块）</li>
+<li><strong>图例置顶</strong>，不遮挡数据</li>
+<li><strong>LaTeX 标签保留空格</strong>（如 <code>$x_1$ (Poincaré)</code> 而非 <code>$x_1(Poincaré)$</code>）</li>
+<li>实线 / 虚线 / 点画线区分，红 / 蓝 / 绿配色</li>
+</ul>
+<h3 id="62">6.2 散点样式</h3>
+<p>庞加莱截面与分岔图的散点支持逐组自定义：</p>
+<ul>
+<li><strong>点型</strong> 24 种（点、圆圈、实/空三角、实/空方块、加号、叉号、星号、菱形、五/六边形…）</li>
+<li><strong>颜色</strong>：留空则按配色方案循环</li>
+<li><strong>大小</strong>：可单独设定</li>
+</ul>
+<p>多初值模式下可分别设定第 1 组与第 2 组的样式（<code>点型2</code> / <code>颜色2</code> / <code>大小2</code>，仅手动填写项生效）。</p>
+<h3 id="63">6.3 导出</h3>
+<p>点 <strong>「保存所有图片」</strong> → 选择目标目录 → 按导出 dpi 存为 PNG，并<strong>同时生成同名 SVG 矢量图</strong>。</p>
+<p>运行分析时若勾选「保存到输出目录」，图会自动存入输出目录，两者互不冲突。</p>
+<hr />
+<h2 id="7">7. 会话与文件</h2>
+<h3 id="71">7.1 系统定义文件</h3>
+<p><strong>文件 → 另存系统文件</strong>（<code>Ctrl+Shift+S</code>）保存方程、参数、初值为：</p>
+<table>
+<thead>
+<tr>
+<th>扩展名</th>
+<th>格式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.ode</code></td>
+<td>整数阶 ODE</td>
+</tr>
+<tr>
+<td><code>.fde</code></td>
+<td>分数阶 ODE</td>
+</tr>
+<tr>
+<td><code>.sde</code></td>
+<td>随机微分方程</td>
+</tr>
+<tr>
+<td><code>.dde</code></td>
+<td>时滞微分方程</td>
+</tr>
+<tr>
+<td><code>.pde</code></td>
+<td>偏微分方程</td>
+</tr>
+</tbody>
+</table>
+<p><strong>文件 → 打开</strong> 可读回这些文件。</p>
+<h3 id="72-dses">7.2 会话文件（.dses）</h3>
+<p><strong>文件 → 保存会话…</strong> 保存当前<strong>完整工作状态</strong>：方程、变量名、全部参数与取值、初值、积分时长、扫描设置、各分析页的开关与选项。</p>
+<p><strong>文件 → 打开会话…</strong> 一次恢复整个工作现场。</p>
+<blockquote>
+<p><code>.dses</code> 保存的是<strong>设置</strong>而非结果。要复现一张具体的图，请同时记录<strong>随机种子</strong>与软件版本号。<br />
+随机系统每次运行结果都不同，复现时务必固定种子。</p>
+</blockquote>
+<h3 id="73">7.3 数据导入导出</h3>
+<p><strong>数据</strong>菜单支持 CSV 导入导出，便于用 Excel / Origin 后处理。</p>
+<hr />
+<h2 id="8">8. 命令行批处理</h2>
+<p>适合批量扫参数、出论文图：</p>
+<pre><code class="language-bat">python run_cli.py --preset &quot;广义 Sprott-B（当前课题）&quot; --tasks bifurcation --scan c:0:6:200 --out figs_bif
+</code></pre>
+<p>参数说明：</p>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--preset</code></td>
+<td>预设系统名</td>
+</tr>
+<tr>
+<td><code>--tasks</code></td>
+<td>分析任务（<code>basic</code> / <code>bifurcation</code> / <code>lyapunov</code> 等）</td>
+</tr>
+<tr>
+<td><code>--scan 参数:起:止:点数</code></td>
+<td>扫描范围与点数</td>
+</tr>
+<tr>
+<td><code>--out</code></td>
+<td>输出目录</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="9">9. 常见问题</h2>
+<h3 id="q1-python">Q1 提示"参数名不能是 Python 保留字"</h3>
+<p>参数名不要用 <code>lambda</code>、<code>for</code>、<code>if</code>、<code>in</code>、<code>import</code> 等。改名为 <code>lambda1</code>、<code>for1</code> 即可。</p>
+<h3 id="q2-v141">Q2 分岔扫描跨越发散区崩溃（v1.4.1 已修）</h3>
+<p>若仍遇到，多为初值选取不当。试试更靠近吸引子的初值，或减小参数区间。</p>
+<h3 id="q3">Q3 庞加莱截面交点太少</h3>
+<ul>
+<li>增大「采样时长」</li>
+<li>减小「步长」</li>
+<li>放宽瞬态时间（混沌系统瞬态可能很长）</li>
+<li>检查截面位置是否穿过吸引子</li>
+</ul>
+<h3 id="q4">Q4 分支延拓提示"牛顿法未收敛到平衡点"</h3>
+<p>平衡点初值离目标太远。手动填写更接近的初值，或换延续参数。</p>
+<h3 id="q5">Q5 该选哪个版本？</h3>
+<p>四版是<strong>功能递增</strong>关系，不是并列：</p>
+<table>
+<thead>
+<tr>
+<th>版本</th>
+<th>包含</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1.0</td>
+<td>整数阶 ODE</td>
+<td>只需经典分岔/混沌分析，最轻量</td>
+</tr>
+<tr>
+<td>2.0</td>
+<td>+ Caputo 分数阶</td>
+<td>研究分数阶动力学</td>
+</tr>
+<tr>
+<td>3.0</td>
+<td>+ 随机 SDE</td>
+<td>研究随机分岔（D/P-分岔）</td>
+</tr>
+<tr>
+<td>4.0</td>
+<td>+ 时滞 DDE + 偏微分 PDE</td>
+<td><strong>功能最全，不确定就用这版</strong></td>
+</tr>
+</tbody>
+</table>
+<p>版本号只表示功能集差异，四版的<strong>引擎代码质量与数值精度完全一致</strong>（共用模块字节级同步）。</p>
+<h3 id="q6">Q6 分岔分析提示"只适用于整数阶"</h3>
+<p>这是<strong>有意的阶数守卫</strong>。经典 Floquet 理论依赖半群性质 φ_{t+s} = φ_t ∘ φ_s，而 Caputo 分数阶系统<strong>不满足</strong>半群性质，因此没有对应的单值性矩阵与 Floquet 乘子。</p>
+<p>强行套用会算出<strong>看似收敛但物理上错误</strong>的周期与乘子。请：<br />
+- 分析周期轨分岔 → 把阶数设为 α = 1 再做；<br />
+- 分析 α 分岔 → 用 FDE 严格延续（§4.4.5），以 α 为分岔参数。</p>
+<h3 id="q7">Q7 积分很慢</h3>
+<p>安装 <code>numba</code> 可提速约三个数量级。程序会自动检测并使用，无 numba 时回退到 lambdify 路径。</p>
+<h3 id="q8">Q8 图上中文变成方块</h3>
+<p>图内文字已统一用英文，不应出现此问题。若在自绘图中遇到，请把 matplotlib 字体设为 <code>SimHei</code> 或 <code>Microsoft YaHei</code>。</p>
+<hr />
+<h2 id="10">10. 附录：算法原理</h2>
+<h3 id="100">10.0 本版引擎模块</h3>
+<pre><code>parser.py      方程解析（含分数阶阶数标注）
+fractional.py  Caputo 导数、PECE 权重表、Matignon 判据
+sde.py         随机积分（EM/Milstein/Heun）、MC 系综、随机 Lyapunov
+sbifur.py      随机分岔（D-分岔 / P-分岔）
+dde.py         时滞求积、特征根区间隔离、时滞分岔
+pdelite.py     PDE 线法（stencil）、平衡点 Newton 与延拓
+fengine.py     分数阶积分、α 分岔、FDE 参数分岔
+fdecont.py     FDE 严格延续（分数阶伪弧长）
+cont.py        整数阶平衡点分支延拓
+bifscan.py / bifpoint.py / floquet.py   周期轨分析
+codim2.py / normalform.py              余维分岔与正规型
+homoclinic.py / complexity.py          同宿轨与混沌量化
+</code></pre>
+<h3 id="101">10.1 积分器</h3>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>定步长 RK4</strong>（默认）</td>
+<td>单遍积分，速度快，适合可视化</td>
+</tr>
+<tr>
+<td><strong>自适应 Dormand-Prince</strong>（RK45）</td>
+<td>超高精度特殊需求</td>
+</tr>
+</tbody>
+</table>
+<p>有 numba 时走 JIT 整循环核（40 万步约 15 ms），否则回退到 lambdify 逐步行进（同样步数约 35 s）。当前使用的后端会在结果中标明。</p>
+<h3 id="102-lyapunov">10.2 Lyapunov 指数</h3>
+<p>Benettin 算法：并行维护两条几乎相同的轨道，每隔固定时间做一次 QR 正交化，取正交因子对角线乘积的均值。</p>
+<h3 id="103">10.3 折点与分支点的区分</h3>
+<p>伪弧长延拓中，两类奇异性靠<strong>带边 Jacobian</strong> 区分：</p>
+<pre><code>B = [ f_x   f_μ ]      带边 Jacobian
+    [ τ_x   τ_μ ]
+</code></pre>
+<ul>
+<li><strong>折点处 B 仍非奇异</strong> —— 这正是伪弧长能越过折点的原因（自然参数法以 μ 为步进参数时此处奇异）</li>
+<li><strong>分支点处 B 奇异</strong> —— 另有一支分支在此相交</li>
+</ul>
+<p>切向量 τ 取 <code>[f_x | f_μ] ∈ R^{n×(n+1)}</code> 的零空间向量（SVD 最小奇异值对应的右奇异向量），并按连续性定向。</p>
+<h3 id="104">10.4 标定脚本</h3>
+<p>本版所有数值算法都有解析真值标定，可随时复跑：</p>
+<pre><code class="language-bat">python D:\DZG\verify_continuation.py  D:/DZG/dynanasys4.0/dynsys13
+python D:\DZG\verify_homoclinic.py    D:/DZG/dynanasys4.0/dynsys13/dynanasys
+python D:\DZG\verify_poincare_event.py D:/DZG/dynanasys4.0/dynsys13
+python D:\DZG\verify_normalform.py    D:/DZG/dynanasys4.0/dynsys13/dynanasys
+python D:\DZG\verify_codim2.py        D:/DZG/dynanasys4.0/dynsys13
+python D:\DZG\verify_b8_metrics.py    D:/DZG/dynanasys4.0/dynsys13
+</code></pre>
+<p>或用 pytest 一键跑全套：</p>
+<pre><code class="language-bat">cd D:\DZG\dynanasys4.0\dynsys13
+pytest tests/ -m smoke     :: 秒级冒烟
+pytest tests/              :: 全量（约 2 分钟）
+</code></pre>
+<hr />
+<p><em>DynAnaSys 4.0 v4.18.0 ｜ 论文引用写法：<strong>DynAnaSys</strong>（Dynamic Analysis System）</em></p>
+</div>
+</body>
+</html>

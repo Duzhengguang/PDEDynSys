@@ -1483,7 +1483,7 @@ class App(tk.Tk):
         ttk.Entry(r2, textvariable=self.cont_guess_var, width=22).pack(
             side=tk.LEFT, padx=(2, 10))
         self.cont_run_btn = ttk.Button(r2, text="开始延拓", width=11,
-                                       command=self.on_cont_run)
+                                       command=self.on_ocont_run)
         self.cont_run_btn.pack(side=tk.LEFT, padx=(4, 0))
         ttk.Label(a1, text="提示：终点要设在折点的**另一侧**，否则会在到达折点前"
                            "就停下；分支折返后 μ 会重复取值，稳定段按延拓顺序给出。",
@@ -3668,10 +3668,10 @@ class App(tk.Tk):
                     cb.set(params[0])
 
         # 引擎③ 分支延拓: 延续参数下拉 + 解析成功后启用按钮
-        _cb = getattr(self, "cont_param", None)
+        _cb = getattr(self, "ocont_param", None)
         if _cb is not None and params and _cb.get() not in params:
             _cb.set(params[0])
-        _cbtn = getattr(self, "cont_btn", None)
+        _cbtn = getattr(self, "ocont_btn", None)
         if _cbtn is not None and params:
             _cbtn.configure(state=tk.NORMAL)
         # A4 双参数扫描: 默认错开选两个不同参数
@@ -4146,12 +4146,12 @@ class App(tk.Tk):
         self._bif_scan = None         # 最近一次引擎①的扫描结果(供引擎②用)
         self._bif_scan_text = ""      # 引擎①报告文本(引擎②结果追加在后面)
 
-        self._build_cont_frame(f)
+        self._build_ocont_frame(f)
 
     # ------------------------------------------------------------------
     # 平衡点分支延拓 (引擎③ · dynanasys/cont.py)
     # ------------------------------------------------------------------
-    def _build_cont_frame(self, parent):
+    def _build_ocont_frame(self, parent):
         """在「周期性分析」页底部挂一个可折叠的分支延拓控件组。
 
         与上方两个引擎并列但独立: 扫描/精确定位针对**周期轨**,
@@ -4162,42 +4162,42 @@ class App(tk.Tk):
 
         head = tk.Frame(holder, bg="#eceff1", relief=tk.FLAT, bd=1)
         head.pack(fill=tk.X)
-        self._cont_open = tk.BooleanVar(value=False)
+        self._ocont_open = tk.BooleanVar(value=False)
         tk.Button(head, text="▼ 平衡点分支延拓 (引擎③ · Keller 伪弧长)",
                   bg="#eceff1", relief=tk.FLAT, bd=0, anchor=tk.W,
                   font=("Microsoft YaHei UI", 9, "bold"), fg="#37474f",
-                  command=lambda: self._toggle_cont(holder)).pack(
+                  command=lambda: self._toggle_ocont(holder)).pack(
                       side=tk.LEFT, padx=4, pady=2)
         ttk.Label(head, text="追踪平衡点分支 Γ = {(μ, x*)}, 越过折点, "
                              "定位 fold / branch point / Hopf / 零特征值点",
                   foreground="#607d8b").pack(side=tk.LEFT, padx=(8, 0))
 
-        self._cont_body = ttk.Frame(holder)
+        self._ocont_body = ttk.Frame(holder)
         # 默认收起: 避免给已经很满的上半部分再加视觉负担
 
-        body = self._cont_body
+        body = self._ocont_body
         cols = ttk.Frame(body)
         cols.pack(fill=tk.X, pady=(6, 0))
 
         c1 = ttk.LabelFrame(cols, text="延拓设置", padding=6)
         c1.pack(side=tk.LEFT, fill=tk.Y)
         ttk.Label(c1, text="延续参数").grid(row=0, column=0, sticky=tk.W)
-        self.cont_param = ttk.Combobox(c1, width=12, state="readonly")
-        self.cont_param.grid(row=0, column=1, sticky=tk.W, padx=(4, 12))
+        self.ocont_param = ttk.Combobox(c1, width=12, state="readonly")
+        self.ocont_param.grid(row=0, column=1, sticky=tk.W, padx=(4, 12))
         ttk.Label(c1, text="起点 μ").grid(row=1, column=0, sticky=tk.W)
-        self.cont_mu0 = tk.StringVar(value="0.5")
-        ttk.Entry(c1, textvariable=self.cont_mu0, width=14).grid(
+        self.ocont_mu0 = tk.StringVar(value="0.5")
+        ttk.Entry(c1, textvariable=self.ocont_mu0, width=14).grid(
             row=1, column=1, sticky=tk.W, padx=(4, 12))
         ttk.Label(c1, text="终点 μ").grid(row=2, column=0, sticky=tk.W)
-        self.cont_mu1 = tk.StringVar(value="-0.5")
-        ttk.Entry(c1, textvariable=self.cont_mu1, width=14).grid(
+        self.ocont_mu1 = tk.StringVar(value="-0.5")
+        ttk.Entry(c1, textvariable=self.ocont_mu1, width=14).grid(
             row=2, column=1, sticky=tk.W, padx=(4, 12))
 
         c2 = ttk.LabelFrame(cols, text="平衡点初值(留空取当前初值)", padding=6)
         c2.pack(side=tk.LEFT, fill=tk.Y, padx=(8, 0))
         ttk.Label(c2, text="x* =").grid(row=0, column=0, sticky=tk.W)
-        self.cont_guess = tk.StringVar(value="")
-        ttk.Entry(c2, textvariable=self.cont_guess, width=16).grid(
+        self.ocont_guess = tk.StringVar(value="")
+        ttk.Entry(c2, textvariable=self.ocont_guess, width=16).grid(
             row=0, column=1, sticky=tk.W, padx=(4, 8))
         ttk.Label(c2, text="用逗号或空格分隔各分量",
                   foreground="#888").grid(
@@ -4206,51 +4206,51 @@ class App(tk.Tk):
         c3 = ttk.LabelFrame(cols, text="数值", padding=6)
         c3.pack(side=tk.LEFT, fill=tk.Y, padx=(8, 0))
         ttk.Label(c3, text="弧长步长").grid(row=0, column=0, sticky=tk.W)
-        self.cont_ds = tk.StringVar(value="0.02")
-        ttk.Entry(c3, textvariable=self.cont_ds, width=8).grid(
+        self.ocont_ds = tk.StringVar(value="0.02")
+        ttk.Entry(c3, textvariable=self.ocont_ds, width=8).grid(
             row=0, column=1, sticky=tk.W, padx=(4, 10))
         ttk.Label(c3, text="最大驻点").grid(row=1, column=0, sticky=tk.W)
-        self.cont_maxp = tk.StringVar(value="400")
-        ttk.Entry(c3, textvariable=self.cont_maxp, width=8).grid(
+        self.ocont_maxp = tk.StringVar(value="400")
+        ttk.Entry(c3, textvariable=self.ocont_maxp, width=8).grid(
             row=1, column=1, sticky=tk.W, padx=(4, 10))
 
-        self.cont_btn = tk.Button(
+        self.ocont_btn = tk.Button(
             c3, text="▶ 开始延拓", bg="#2e7d32", fg="white",
-            relief=tk.FLAT, command=self.on_cont_run)
-        self.cont_btn.grid(row=2, column=0, columnspan=2, sticky=tk.EW,
+            relief=tk.FLAT, command=self.on_ocont_run)
+        self.ocont_btn.grid(row=2, column=0, columnspan=2, sticky=tk.EW,
                            pady=(6, 0))
-        self.cont_btn.configure(state=tk.DISABLED)
+        self.ocont_btn.configure(state=tk.DISABLED)
 
         from tkinter.scrolledtext import ScrolledText
         rf = ttk.LabelFrame(body, text="延拓报告 · 分岔点清单")
         rf.pack(fill=tk.BOTH, expand=True, pady=(6, 0))
-        self.cont_result = ScrolledText(rf, font=("Consolas", 10),
+        self.ocont_result = ScrolledText(rf, font=("Consolas", 10),
                                         relief=tk.GROOVE, bg="#f8f8f8",
                                         fg="#1a1a1a", width=1, height=10,
                                         wrap=tk.NONE)
-        self.cont_result.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
-        self.cont_result.configure(state=tk.DISABLED)
-        self._cont_result_text = ""
+        self.ocont_result.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+        self.ocont_result.configure(state=tk.DISABLED)
+        self._ocont_result_text = ""
 
-    def _toggle_cont(self, holder):
+    def _toggle_ocont(self, holder):
         """展开/收起延拓控件组"""
-        want = not bool(self._cont_open.get())
-        self._cont_open.set(want)
+        want = not bool(self._ocont_open.get())
+        self._ocont_open.set(want)
         if want:
-            self._cont_body.pack(fill=tk.X, pady=(4, 0))
+            self._ocont_body.pack(fill=tk.X, pady=(4, 0))
         else:
-            self._cont_body.pack_forget()
+            self._ocont_body.pack_forget()
 
-    def _set_cont_result(self, text):
-        self._cont_result_text = text
-        self.cont_result.configure(state=tk.NORMAL)
-        self.cont_result.delete("1.0", tk.END)
-        self.cont_result.insert("1.0", text)
-        self.cont_result.configure(state=tk.DISABLED)
+    def _set_ocont_result(self, text):
+        self._ocont_result_text = text
+        self.ocont_result.configure(state=tk.NORMAL)
+        self.ocont_result.delete("1.0", tk.END)
+        self.ocont_result.insert("1.0", text)
+        self.ocont_result.configure(state=tk.DISABLED)
 
-    def _parse_cont_guess(self, dim):
+    def _parse_ocont_guess(self, dim):
         """把初值输入框解析为长度 dim 的列表; 留空返回 None"""
-        raw = (self.cont_guess.get() or "").strip()
+        raw = (self.ocont_guess.get() or "").strip()
         if not raw:
             return None
         for sep in (",", "，", ";", " ", "\t"):
@@ -4262,7 +4262,7 @@ class App(tk.Tk):
             return None
         return vals if len(vals) == dim else None
 
-    def on_cont_run(self):
+    def on_ocont_run(self):
         """引擎③: 平衡点分支伪弧长延拓"""
         if self.worker is not None and self.worker.is_alive():
             messagebox.showwarning("提示", "有分析正在进行, 请先停止或等待完成")
@@ -4270,15 +4270,15 @@ class App(tk.Tk):
         system = self.on_parse()
         if system is None:
             return
-        pname = self.cont_param.get().strip()
+        pname = self.ocont_param.get().strip()
         if not pname:
             messagebox.showerror("设置错误", "请选择延拓参数")
             return
         try:
-            mu0 = float(self.cont_mu0.get())
-            mu1 = float(self.cont_mu1.get())
-            ds = float(self.cont_ds.get())
-            maxp = int(self.cont_maxp.get())
+            mu0 = float(self.ocont_mu0.get())
+            mu1 = float(self.ocont_mu1.get())
+            ds = float(self.ocont_ds.get())
+            maxp = int(self.ocont_maxp.get())
         except ValueError:
             messagebox.showerror("设置错误",
                                  "起点/终点/弧长步长必须为数字, 最大驻点为整数")
@@ -4287,13 +4287,13 @@ class App(tk.Tk):
             messagebox.showerror("设置错误", "弧长步长需 > 0, 最大驻点需 ≥ 2")
             return
 
-        guess = self._parse_cont_guess(system.dim)
+        guess = self._parse_ocont_guess(system.dim)
         if guess is None:
             ic_list = self._get_ic_list()
             guess = [float(v) for v in (ic_list[0] if ic_list
                                         else [0.0] * system.dim)]
-        self.cont_btn.configure(state=tk.DISABLED)
-        self._set_cont_result("正在延拓平衡点分支 …\n"
+        self.ocont_btn.configure(state=tk.DISABLED)
+        self._set_ocont_result("正在延拓平衡点分支 …\n"
                               f"参数 {pname}: {mu0:g} → {mu1:g}, "
                               f"弧长步长 {ds:g}, 上限 {maxp} 驻点")
         self._log(f"[分支延拓] 开始: {pname} ∈ [{mu0:g}, {mu1:g}]")
@@ -4309,13 +4309,13 @@ class App(tk.Tk):
                     figs = cont.branch_figures(res, pname)
                 except Exception:            # noqa: BLE001  出图失败不影响数值
                     pass
-                self.msgq.put(("contrun", text, "ok", figs))
+                self.msgq.put(("ocontrun", text, "ok", figs))
             except ValueError as exc:
-                self.msgq.put(("contrun", f"\n[错误] {exc}", "err", []))
+                self.msgq.put(("ocontrun", f"\n[错误] {exc}", "err", []))
             except RuntimeError as exc:
-                self.msgq.put(("contrun", "\n[已中止] " + str(exc), "abort", []))
+                self.msgq.put(("ocontrun", "\n[已中止] " + str(exc), "abort", []))
             except Exception as exc:          # noqa: BLE001
-                self.msgq.put(("contrun",
+                self.msgq.put(("ocontrun",
                                f"\n[错误] {type(exc).__name__}: {exc}",
                                "err", []))
 
@@ -5098,10 +5098,10 @@ class App(tk.Tk):
                         text="完成" if msg[2] == "ok" else "已中止")
                     self._log("[周期性分析] 引擎② 精确定位"
                               + ("完成" if msg[2] == "ok" else "中止/失败"))
-                elif kind == "contrun":
+                elif kind == "ocontrun":
                     _, text, status, figs = msg
-                    self.cont_btn.configure(state=tk.NORMAL)
-                    self._set_cont_result(text)
+                    self.ocont_btn.configure(state=tk.NORMAL)
+                    self._set_ocont_result(text)
                     # 图件并入「分析结果」列表(同名先移除再追加)
                     if figs:
                         self._append_cx_figs(figs)
