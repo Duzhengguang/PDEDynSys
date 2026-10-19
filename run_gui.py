@@ -4100,6 +4100,17 @@ class App(tk.Tk):
         self.bif_mu = tk.BooleanVar(value=False)
         ttk.Checkbutton(ef2, text="区间表附算稳定性指标 |μ| / Re λ",
                         variable=self.bif_mu).pack(anchor=tk.W)
+        # 分岔图标注 (v1.15.0): 把引擎② 精确定位的分岔点画到分岔图上。
+        # 默认**不勾选** —— 未勾选时行为与旧版完全一致(零风险)。
+        # 数据源是 Newton 打靶 + Floquet 乘子, 不是网格扫描的交点聚类,
+        # 所以标注位置是精确值, 可直接写进论文。
+        self.bif_mark = tk.BooleanVar(value=False)
+        ttk.Checkbutton(ef2, text="分岔图标注分岔点 (引擎②结果)",
+                        variable=self.bif_mark).pack(anchor=tk.W)
+        self.bif_mark_pd_only = tk.BooleanVar(value=False)
+        self.bif_mark_pd_cb = ttk.Checkbutton(
+            ef2, text="    └ 只标倍周期", variable=self.bif_mark_pd_only)
+        self.bif_mark_pd_cb.pack(anchor=tk.W)
         self.bif_refine_btn = tk.Button(
             ef2, text="精确定位分岔点", bg="#1565c0", fg="white",
             activebackground="#0d47a1", activeforeground="white",
@@ -4145,6 +4156,7 @@ class App(tk.Tk):
         self._bif_result_text = ""
         self._bif_scan = None         # 最近一次引擎①的扫描结果(供引擎②用)
         self._bif_scan_text = ""      # 引擎①报告文本(引擎②结果追加在后面)
+        self._bif_refine_items = None  # v1.15.0 引擎② 结果(供分岔图标注)
 
         self._build_ocont_frame(f)
 
@@ -4581,16 +4593,16 @@ class App(tk.Tk):
                     only_sharp=only_sharp, token=self.token)
                 text = bifpoint.format_bifurcation_report(items,
                                                           scan["pname"])
-                self.msgq.put(("bifrefine", text, "ok"))
+                self.msgq.put(("bifrefine", text, "ok", items))
             except RuntimeError as exc:
                 if "中止" in str(exc):
-                    self.msgq.put(("bifrefine", "\n[已中止] 精确定位", "abort"))
+                    self.msgq.put(("bifrefine", "\n[已中止] 精确定位", "abort", None))
                 else:
-                    self.msgq.put(("bifrefine", f"\n[错误] {exc}", "err"))
+                    self.msgq.put(("bifrefine", f"\n[错误] {exc}", "err", None))
             except Exception as exc:
                 import traceback
                 tb = traceback.format_exc(limit=3)
-                self.msgq.put(("bifrefine", f"\n[错误] {exc}\n\n{tb}", "err"))
+                self.msgq.put(("bifrefine", f"\n[错误] {exc}\n\n{tb}", "err", None))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -4809,6 +4821,33 @@ class App(tk.Tk):
         except Exception:
             return None
 
+    def _collect_bif_marks(self):
+        """收集分岔点标注数据 (v1.15.0)
+
+        数据来源是**引擎②** 的 Newton 打靶 + Floquet 乘子精确定位结果,
+        不是网格扫描的交点聚类 —— 后者在瞬态不足时会把噪声当成分支,
+        标出来的"倍周期"位置是错的。
+
+        未勾选「分岔图标注分岔点」-> 返回 None, 出图行为与旧版完全一致。
+        勾了但还没跑引擎② -> 同样返回 None(不空标注)。
+        """
+        try:
+            if not bool(self.bif_mark.get()):
+                return None
+        except Exception:           # noqa: BLE001  控件还没建
+            return None
+        items = getattr(self, "_bif_refine_items", None)
+        if not items:
+            return None
+        try:
+            from dynanasys.bifmark import collect_marks
+            return collect_marks(items,
+                                 only_doubling=bool(
+                                     self.bif_mark_pd_only.get()))
+        except Exception as exc:    # noqa: BLE001
+            self._log(f"[分岔标注] 收集失败: {exc}")
+            return None
+
     def _collect_config(self):
         def f(var, default):
             try:
@@ -4919,6 +4958,9 @@ class App(tk.Tk):
             # 显示范围: 留空=None(自适应), 只裁坐标轴不影响扫描
             bf_xlim=opt_range(self.bf_xrange_var, "分岔图参数轴显示范围"),
             bf_ylim=opt_range(self.bf_yrange_var, "分岔图记录量显示范围"),
+            # v1.15.0 分岔点标注: 引擎② 精确定位结果, 勾选后才传。
+            # 未勾选 -> None -> plot_bifurcation 不画任何标注(与旧版一致)。
+            bf_marks=self._collect_bif_marks(),
             le_param=self.le_param_var.get(),
             le_start=f(self.le_start_var, 0.5),
             le_end=f(self.le_end_var, 4.0),
@@ -5091,6 +5133,8 @@ class App(tk.Tk):
                     head = msg[1].splitlines()[0] if msg[1] else ""
                     self._log("[周期性分析] " + head)
                 elif kind == "bifrefine":
+                    # v1.15.0: 第 4 个元素是引擎② 的 items, 存下来给分岔图标注用
+                    self._bif_refine_items = msg[3] if len(msg) > 3 else None
                     self.bif_refine_btn.configure(state=tk.NORMAL)
                     self._set_bif_result(self._bif_scan_text + msg[1])
                     self.prog["value"] = 100 if msg[2] == "ok" else 0

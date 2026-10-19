@@ -311,6 +311,8 @@ class AnalysisConfig:
                  bf_method="poincare", bf_mode="fixed",
                  bf_t_trans=100.0, bf_t_win=200.0, bf_dt=0.01,
                  bf_view=None, bf_xlim=None, bf_ylim=None,
+                 # v1.15.0 分岔点标注: 引擎② 精确定位结果(bifmark.collect_marks)
+                 bf_marks=None,
                 # --- Lyapunov ---
                 le_param="", le_start=0.0, le_end=6.0, le_steps=120,
                 le_t_trans=80.0, le_t_win=300.0, le_dt=0.005,
@@ -377,6 +379,8 @@ class AnalysisConfig:
         # 显示范围(只裁坐标轴, 不影响扫描与采样)
         self.bf_xlim = bf_xlim
         self.bf_ylim = bf_ylim
+        # 分岔点标注(默认 None = 不标注, 行为与旧版完全一致)
+        self.bf_marks = bf_marks
 
         self.le_param = le_param
         self.le_start = float(le_start)
@@ -754,6 +758,7 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                         view=cfg.bf_view, group_labels=glabels,
 
                         xlim=cfg.bf_xlim, ylim=cfg.bf_ylim,
+                        marks=getattr(cfg, "bf_marks", None),
 
                         **scatter_kw("bf"))
 

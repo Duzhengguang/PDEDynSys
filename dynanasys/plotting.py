@@ -1637,7 +1637,7 @@ def _legend_ncol(labels, ax, style=None):
 def plot_bifurcation(xs, ys, param_name="c", var_name="x", size=FIG_INCH1,
                      view=None, ms=1.2, color=None, marker="圆圈", style=None,
                      group_labels=None, xlim=None, ylim=None,
-                     marker2=None, color2=None, ms2=None):
+                     marker2=None, color2=None, ms2=None, marks=None):
     """分岔图。xs/ys 可以是一维(单初值, 历史行为)或等长 list(多初值分组叠加)。
 
     多初值: 每组用 series_props 的配色循环取色并加图例, 便于比较不同吸引盆的
@@ -1651,6 +1651,10 @@ def plot_bifurcation(xs, ys, param_name="c", var_name="x", size=FIG_INCH1,
       无需重跑, 也永远不会丢失区间外的结构。
       xlim : (a_min, a_max) 扫描参数范围;  ylim : (v_min, v_max) 记录变量范围。
       留空 = 自适应(与旧版一致); 填了倒序(如 5,1)自动回退自适应, 不报错。
+    marks : list[dict] | None   分岔点标注(bifmark.collect_marks 的返回)。
+      非空则在分岔图上叠加竖线与标签: 倍周期按 $c_1, c_2, ... 顺序编号,
+      其余类型用英文缩写(PD/SN/NS/H/FE —— 图内一律英文, 避免 Times New
+      Roman 下中文渲染成豆腐块)。传 None/[] 时行为与旧版完全一致。
     view : 旧接口(x0,x1,y0,y1)四元组, 保留向后兼容; 与 xlim/ylim 同时给出时
       以 xlim/ylim 为准。
     marker2 / color2 / ms2 : 初值点2 专属样式 (v3.6.3 新增), 只作用于多初值
@@ -1737,6 +1741,15 @@ def plot_bifurcation(xs, ys, param_name="c", var_name="x", size=FIG_INCH1,
     ax.set_ylabel(rf"${var_name}$")
     style_axes(ax, style=st, fig_kind="bifurcation")
     suffix = f", {len(xs)} 组初值" if multi else ""
+    # 分岔点标注(v1.15.0): 数据来自引擎② 的 Newton+Floquet 精确定位结果,
+    # 而非引擎① 的交点聚类 —— 后者在瞬态不足时会把噪声当成分支,
+    # 标注出来的"倍周期"位置是错的。详见 dynanasys/bifmark.py 模块说明。
+    if marks:
+        try:
+            from .bifmark import mark_bifurcation
+            mark_bifurcation(ax, marks, pname=param_name)
+        except Exception:            # noqa: BLE001  标注失败不影响出图
+            pass
     return [(f"分岔图 ({var_name} vs {param_name}{suffix})", fig)]
 
 
