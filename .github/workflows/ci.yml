@@ -1,0 +1,78 @@
+# ============================================================
+# DynAnaSys 持续集成
+#
+# ⚠️ 四版为**独立 git 仓库** (dynanasysX.0/dynsysXX/),
+#    因此本 workflow 随各包仓库独立运行 —— 本仓库只测自己这一版,
+#    没有 matrix。跨版汇总请在 D:/DZG 层面另行配置。
+#
+# 本地等效命令:
+#   pytest tests/ -m smoke    # 秒级冒烟 (每次改动必跑)
+#   pytest tests/             # 全量 (约 2~5 分钟)
+#   python ../../run_regression.py   # 四版汇总 + GUI 冒烟
+# ============================================================
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    name: 引擎冒烟
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        os: [windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy scipy sympy matplotlib pytest
+
+      - name: 引擎冒烟 (秒级)
+        run: pytest tests/ -m smoke -v
+
+  full:
+    name: 全量回归
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    needs: smoke
+    strategy:
+      matrix:
+        os: [windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy scipy sympy matplotlib pytest
+
+      - name: 全部测试用例
+        run: pytest tests/ -v --tb=short
+
+      - name: 上传失败产物
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-artifacts
+          path: |
+            **/*.log
+            _cjk_check_*.png
+          retention-days: 7
+          if-no-files-found: ignore
