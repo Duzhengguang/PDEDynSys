@@ -43,6 +43,7 @@ from dynanasys import engine
 from dynanasys import fengine, fractional, sde
 from dynanasys import extra, plotting
 from dynanasys import bifscan, bifpoint           # 周期性分析 · 引擎①②
+from dynanasys import cont                         # 平衡点分支延拓 · 引擎③
 from dynanasys import complexity as _cx            # v3.6 复杂性分析
 from dynanasys.runner import export_trajectory_csv, export_poincare_csv, \
     export_lyapunov_csv
@@ -3665,6 +3666,14 @@ class App(tk.Tk):
                 cb.configure(values=opts)
                 if params and cur not in opts:
                     cb.set(params[0])
+
+        # 引擎③ 分支延拓: 延续参数下拉 + 解析成功后启用按钮
+        _cb = getattr(self, "cont_param", None)
+        if _cb is not None and params and _cb.get() not in params:
+            _cb.set(params[0])
+        _cbtn = getattr(self, "cont_btn", None)
+        if _cbtn is not None and params:
+            _cbtn.configure(state=tk.NORMAL)
         # A4 双参数扫描: 默认错开选两个不同参数
         p1cb = getattr(self, "codim2_p1_cb", None)
         p2cb = getattr(self, "codim2_p2_cb", None)
@@ -4136,6 +4145,186 @@ class App(tk.Tk):
         self._bif_result_text = ""
         self._bif_scan = None         # 最近一次引擎①的扫描结果(供引擎②用)
         self._bif_scan_text = ""      # 引擎①报告文本(引擎②结果追加在后面)
+
+        self._build_cont_frame(f)
+
+    # ------------------------------------------------------------------
+    # 平衡点分支延拓 (引擎③ · dynanasys/cont.py)
+    # ------------------------------------------------------------------
+    def _build_cont_frame(self, parent):
+        """在「周期性分析」页底部挂一个可折叠的分支延拓控件组。
+
+        与上方两个引擎并列但独立: 扫描/精确定位针对**周期轨**,
+        本控件针对**平衡点分支**, 二者对象不同故不共用结果框。
+        """
+        holder = ttk.Frame(parent)
+        holder.pack(fill=tk.X, pady=(8, 0))
+
+        head = tk.Frame(holder, bg="#eceff1", relief=tk.FLAT, bd=1)
+        head.pack(fill=tk.X)
+        self._cont_open = tk.BooleanVar(value=False)
+        tk.Button(head, text="▼ 平衡点分支延拓 (引擎③ · Keller 伪弧长)",
+                  bg="#eceff1", relief=tk.FLAT, bd=0, anchor=tk.W,
+                  font=("Microsoft YaHei UI", 9, "bold"), fg="#37474f",
+                  command=lambda: self._toggle_cont(holder)).pack(
+                      side=tk.LEFT, padx=4, pady=2)
+        ttk.Label(head, text="追踪平衡点分支 Γ = {(μ, x*)}, 越过折点, "
+                             "定位 fold / branch point / Hopf / 零特征值点",
+                  foreground="#607d8b").pack(side=tk.LEFT, padx=(8, 0))
+
+        self._cont_body = ttk.Frame(holder)
+        # 默认收起: 避免给已经很满的上半部分再加视觉负担
+
+        body = self._cont_body
+        cols = ttk.Frame(body)
+        cols.pack(fill=tk.X, pady=(6, 0))
+
+        c1 = ttk.LabelFrame(cols, text="延拓设置", padding=6)
+        c1.pack(side=tk.LEFT, fill=tk.Y)
+        ttk.Label(c1, text="延续参数").grid(row=0, column=0, sticky=tk.W)
+        self.cont_param = ttk.Combobox(c1, width=12, state="readonly")
+        self.cont_param.grid(row=0, column=1, sticky=tk.W, padx=(4, 12))
+        ttk.Label(c1, text="起点 μ").grid(row=1, column=0, sticky=tk.W)
+        self.cont_mu0 = tk.StringVar(value="0.5")
+        ttk.Entry(c1, textvariable=self.cont_mu0, width=14).grid(
+            row=1, column=1, sticky=tk.W, padx=(4, 12))
+        ttk.Label(c1, text="终点 μ").grid(row=2, column=0, sticky=tk.W)
+        self.cont_mu1 = tk.StringVar(value="-0.5")
+        ttk.Entry(c1, textvariable=self.cont_mu1, width=14).grid(
+            row=2, column=1, sticky=tk.W, padx=(4, 12))
+
+        c2 = ttk.LabelFrame(cols, text="平衡点初值(留空取当前初值)", padding=6)
+        c2.pack(side=tk.LEFT, fill=tk.Y, padx=(8, 0))
+        ttk.Label(c2, text="x* =").grid(row=0, column=0, sticky=tk.W)
+        self.cont_guess = tk.StringVar(value="")
+        ttk.Entry(c2, textvariable=self.cont_guess, width=16).grid(
+            row=0, column=1, sticky=tk.W, padx=(4, 8))
+        ttk.Label(c2, text="用逗号或空格分隔各分量",
+                  foreground="#888").grid(
+            row=1, column=0, columnspan=2, sticky=tk.W)
+
+        c3 = ttk.LabelFrame(cols, text="数值", padding=6)
+        c3.pack(side=tk.LEFT, fill=tk.Y, padx=(8, 0))
+        ttk.Label(c3, text="弧长步长").grid(row=0, column=0, sticky=tk.W)
+        self.cont_ds = tk.StringVar(value="0.02")
+        ttk.Entry(c3, textvariable=self.cont_ds, width=8).grid(
+            row=0, column=1, sticky=tk.W, padx=(4, 10))
+        ttk.Label(c3, text="最大驻点").grid(row=1, column=0, sticky=tk.W)
+        self.cont_maxp = tk.StringVar(value="400")
+        ttk.Entry(c3, textvariable=self.cont_maxp, width=8).grid(
+            row=1, column=1, sticky=tk.W, padx=(4, 10))
+
+        self.cont_btn = tk.Button(
+            c3, text="▶ 开始延拓", bg="#2e7d32", fg="white",
+            relief=tk.FLAT, command=self.on_cont_run)
+        self.cont_btn.grid(row=2, column=0, columnspan=2, sticky=tk.EW,
+                           pady=(6, 0))
+        self.cont_btn.configure(state=tk.DISABLED)
+
+        from tkinter.scrolledtext import ScrolledText
+        rf = ttk.LabelFrame(body, text="延拓报告 · 分岔点清单")
+        rf.pack(fill=tk.BOTH, expand=True, pady=(6, 0))
+        self.cont_result = ScrolledText(rf, font=("Consolas", 10),
+                                        relief=tk.GROOVE, bg="#f8f8f8",
+                                        fg="#1a1a1a", width=1, height=10,
+                                        wrap=tk.NONE)
+        self.cont_result.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+        self.cont_result.configure(state=tk.DISABLED)
+        self._cont_result_text = ""
+
+    def _toggle_cont(self, holder):
+        """展开/收起延拓控件组"""
+        want = not bool(self._cont_open.get())
+        self._cont_open.set(want)
+        if want:
+            self._cont_body.pack(fill=tk.X, pady=(4, 0))
+        else:
+            self._cont_body.pack_forget()
+
+    def _set_cont_result(self, text):
+        self._cont_result_text = text
+        self.cont_result.configure(state=tk.NORMAL)
+        self.cont_result.delete("1.0", tk.END)
+        self.cont_result.insert("1.0", text)
+        self.cont_result.configure(state=tk.DISABLED)
+
+    def _parse_cont_guess(self, dim):
+        """把初值输入框解析为长度 dim 的列表; 留空返回 None"""
+        raw = (self.cont_guess.get() or "").strip()
+        if not raw:
+            return None
+        for sep in (",", "，", ";", " ", "\t"):
+            raw = raw.replace(sep, " ")
+        parts = [p for p in raw.split() if p]
+        try:
+            vals = [float(p) for p in parts]
+        except ValueError:
+            return None
+        return vals if len(vals) == dim else None
+
+    def on_cont_run(self):
+        """引擎③: 平衡点分支伪弧长延拓"""
+        if self.worker is not None and self.worker.is_alive():
+            messagebox.showwarning("提示", "有分析正在进行, 请先停止或等待完成")
+            return
+        system = self.on_parse()
+        if system is None:
+            return
+        pname = self.cont_param.get().strip()
+        if not pname:
+            messagebox.showerror("设置错误", "请选择延拓参数")
+            return
+        try:
+            mu0 = float(self.cont_mu0.get())
+            mu1 = float(self.cont_mu1.get())
+            ds = float(self.cont_ds.get())
+            maxp = int(self.cont_maxp.get())
+        except ValueError:
+            messagebox.showerror("设置错误",
+                                 "起点/终点/弧长步长必须为数字, 最大驻点为整数")
+            return
+        if ds <= 0 or maxp < 2:
+            messagebox.showerror("设置错误", "弧长步长需 > 0, 最大驻点需 ≥ 2")
+            return
+
+        guess = self._parse_cont_guess(system.dim)
+        if guess is None:
+            ic_list = self._get_ic_list()
+            guess = [float(v) for v in (ic_list[0] if ic_list
+                                        else [0.0] * system.dim)]
+        self.cont_btn.configure(state=tk.DISABLED)
+        self._set_cont_result("正在延拓平衡点分支 …\n"
+                              f"参数 {pname}: {mu0:g} → {mu1:g}, "
+                              f"弧长步长 {ds:g}, 上限 {maxp} 驻点")
+        self._log(f"[分支延拓] 开始: {pname} ∈ [{mu0:g}, {mu1:g}]")
+
+        def work():
+            try:
+                res = cont.continue_branch(
+                    system, pname, mu0, mu1, guess, ds0=ds, max_points=maxp,
+                    should_stop=lambda: bool(self.token.cancelled))
+                text = cont.report(res, system)
+                figs = []
+                try:
+                    figs = cont.branch_figures(res, pname)
+                except Exception:            # noqa: BLE001  出图失败不影响数值
+                    pass
+                self.msgq.put(("contrun", text, "ok", figs))
+            except ValueError as exc:
+                self.msgq.put(("contrun", f"\n[错误] {exc}", "err", []))
+            except RuntimeError as exc:
+                self.msgq.put(("contrun", "\n[已中止] " + str(exc), "abort", []))
+            except Exception as exc:          # noqa: BLE001
+                self.msgq.put(("contrun",
+                               f"\n[错误] {type(exc).__name__}: {exc}",
+                               "err", []))
+
+        self.token = CancelToken()
+        self.token.set_progress_cb(lambda frac, msg: self.msgq.put(
+            ("progress", frac, msg)))
+        self.worker = threading.Thread(target=work, daemon=True)
+        self.worker.start()
+
 
     def _goto_bifurcation_tab(self):
         """切换到「周期性分析」页签(兼容冻结环境: find 按文字匹配)"""
@@ -4909,6 +5098,18 @@ class App(tk.Tk):
                         text="完成" if msg[2] == "ok" else "已中止")
                     self._log("[周期性分析] 引擎② 精确定位"
                               + ("完成" if msg[2] == "ok" else "中止/失败"))
+                elif kind == "contrun":
+                    _, text, status, figs = msg
+                    self.cont_btn.configure(state=tk.NORMAL)
+                    self._set_cont_result(text)
+                    # 图件并入「分析结果」列表(同名先移除再追加)
+                    if figs:
+                        self._append_cx_figs(figs)
+                    self.prog["value"] = 100 if status == "ok" else 0
+                    self.prog_lbl.configure(
+                        text="完成" if status == "ok" else "已中止/失败")
+                    self._log("[分支延拓] "
+                              + ("完成" if status == "ok" else "中止/失败"))
                 elif kind == "ky":
                     self.prog["value"] = 0
                     self.prog_lbl.configure(text="完成")
