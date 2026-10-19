@@ -1,0 +1,46 @@
+{
+  "style_is_default": true,
+  "line_colors": [
+    [
+      1.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ],
+    [
+      0.0549,
+      0.502,
+      0.0118
+    ]
+  ],
+  "line_styles": [
+    "-",
+    "-.",
+    "--"
+  ],
+  "line_widths": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "spines_visible": {
+    "left": true,
+    "bottom": true,
+    "right": true,
+    "top": true
+  },
+  "spines_lw": 1.4,
+  "spine_positions": {
+    "left": "('outward', 0.0)",
+    "bottom": "('outward', 0.0)"
+  },
+  "legend_loc": 9,
+  "font_size": 12.0,
+  "font_family": "serif",
+  "formatter": "ScalarFormatter",
+  "zero_label_kept": true
+}

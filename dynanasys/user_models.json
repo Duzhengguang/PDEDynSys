@@ -1,0 +1,111 @@
+[
+  {
+    "name": "vandepol",
+    "equations": [
+      "dx/dt = z-a*x",
+      "dy/dt = b*x+c*y*(1-x*x)",
+      "dz/dt = d*x*(y*y - x*x)"
+    ],
+    "variables": [
+      "x",
+      "y",
+      "z"
+    ],
+    "params": {
+      "a": 2.6,
+      "b": 2.0,
+      "c": 3.0,
+      "d": 2.0
+    },
+    "ic": [
+      0.2,
+      -0.2,
+      0.5
+    ],
+    "t_end": 100.0,
+    "scan_param": "a",
+    "scan_range": [
+      0.0,
+      3.5
+    ],
+    "pc_var": "z",
+    "pc_val": 0.0,
+    "pc_rec": "x",
+    "note": "广义van de pol吸引子；常用截面 z=0 或记录 z 的局部极大值。",
+    "tags": [
+      "用户"
+    ]
+  },
+  {
+    "name": "广义Rucklidge",
+    "equations": [
+      "dx/dt = -a*x+b*y-y*z",
+      "dy/dt = x-c*x*(1-x*x)",
+      "dz/dt = -z+y*y"
+    ],
+    "variables": [
+      "x",
+      "y",
+      "z"
+    ],
+    "params": {
+      "a": 2.0,
+      "b": 3.0,
+      "c": 0.2
+    },
+    "ic": [
+      0.01,
+      0.0,
+      0.0
+    ],
+    "t_end": 100.0,
+    "scan_param": "a",
+    "scan_range": [
+      0.0,
+      6.0
+    ],
+    "pc_var": "z",
+    "pc_val": 0.0,
+    "pc_rec": "x",
+    "note": "自定义混沌系统。",
+    "tags": [
+      "用户"
+    ]
+  },
+  {
+    "name": "Ruck2",
+    "equations": [
+      "dx/dt = -a*x+b*y-y*z",
+      "dy/dt = x-c*x*(1-x*x)",
+      "dz/dt = -z+y*y"
+    ],
+    "variables": [
+      "x",
+      "y",
+      "z"
+    ],
+    "params": {
+      "a": 2.0,
+      "b": 4.0,
+      "c": 0.2
+    },
+    "ic": [
+      0.01,
+      0.0,
+      2.0
+    ],
+    "t_end": 300.0,
+    "scan_param": "b",
+    "scan_range": [
+      2.0,
+      10.0
+    ],
+    "pc_var": "z",
+    "pc_val": 3.0,
+    "pc_rec": "x",
+    "note": "自定义混沌系统。",
+    "tags": [
+      "用户"
+    ]
+  }
+]

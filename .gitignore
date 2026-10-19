@@ -1,0 +1,65 @@
+# ============================================================
+# DynAnaSys 忽略规则
+# 原则: 只纳入源码与文档; 一切可再生产物一律排除
+# ============================================================
+
+# ---- Python 字节码 ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+
+# ---- 打包产物 ----
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+
+# ---- 运行产物: 输出图/数据 ----
+output/
+output_*/
+out/
+figs/
+fig/
+example/
+*.png
+*.svg
+*.eps
+*.pdf
+*.jpg
+*.jpeg
+*.tif
+*.tiff
+
+# ---- 日志与临时 ----
+*.log
+*.tmp
+*.bak
+*~
+.DS_Store
+Thumbs.db
+
+# ---- 中文字体检查产物 ----
+_cjk_check_*.png
+
+# ---- GUI / 打包配置生成物 ----
+*.spec.bak
+
+# ---- 虚拟环境 / 编辑器 ----
+.venv/
+venv/
+env/
+.idea/
+.vscode/
+*.swp
+
+# ---- matplotlib / numba 缓存 ----
+.matplotlib/
+.numba_cache/
+
+# ---- 但保留以下必须入库的内容 ----
+!*.md
+!*.txt
+!*.json
+!.gitignore
