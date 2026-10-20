@@ -6,7 +6,8 @@
 
 ## 版本特性
 
-- **v4.18.0（当前）**：- **庞加莱穿越改用三次 Hermite 事件定位** —— 用区间两端的解析导数做 Hermite 插值 + 向量化 Newton 迭代求穿越时刻，定位精度由 O(dt²) 升至 O(dt⁴)；全程向量化，未影响既有性能。`poincare_section` 新增 `event` 参数可选 hermite/linear。 **工程地基** —— 四版各自纳入 git 版本控制（含 .gitignore 排除产物）；新增 pytest 测试套件（`pytest tests/`，秒级冒烟 + 数值标定分层）；新增 GitHub Actions 持续集成（smoke 必过 + full 全量两段式）。
+- **v4.18.1（当前）**：修复 `engine.simulate` 缺失 `token` 参数导致时序图 / 相图 / 三维相图 / 庞加莱截面无法生成（2.0/3.0/4.0 点「开始分析」即抛 TypeError）；数值结果与修复前逐点一致。
+- **4.18.0**：- **庞加莱穿越改用三次 Hermite 事件定位** —— 用区间两端的解析导数做 Hermite 插值 + 向量化 Newton 迭代求穿越时刻，定位精度由 O(dt²) 升至 O(dt⁴)；全程向量化，未影响既有性能。`poincare_section` 新增 `event` 参数可选 hermite/linear。 **工程地基** —— 四版各自纳入 git 版本控制（含 .gitignore 排除产物）；新增 pytest 测试套件（`pytest tests/`，秒级冒烟 + 数值标定分层）；新增 GitHub Actions 持续集成（smoke 必过 + full 全量两段式）。
 - **v4.17.0**
 - **v4.12.0**：B5 · DDE 时滞模块与 B6 · PDE-lite（线法）落地 —— 新增 `dynanasys/dde.py` 与 `dynanasys/pdelite.py` 两个引擎，并在「同宿 / 异宿轨检测」页把路线图卡片换成**可算面板**。DDE：`x~` 时滞记法的文本规格解析、特征方程 det(A+B·e^{−λτ}−λI)=0 的根定位（矩形框辐角原理递归四分 + 牛顿精化）、闭合围线辐角原理精确计数右半平面根、RK4 + 时滞项三次 Hermite 插值的方法步积分（整体四阶）、平衡点分支延拓（复用 A1 伪弧长延拓器，平衡点条件与 τ 无关故严格成立）+ 时滞 Hopf 在 (μ,ω) 上牛顿定位。PDE-lite：1D PDE 经空间有限差分（2/4 阶中心，Dirichlet / Neumann 鬼点 / 周期）降维为大型 ODE，阻尼牛顿 + 线搜索 + lstsq 兜底 + PDE 流预热求稳态，直接复用 A1 延拓器。解析真值标定：Lambert W 特征根、时滞 logistic 的 r*=π/(2τ)、ω*=π/(2τ)、指数解四阶收敛（误差 1e-13）、三类边界有限差分 Laplacian 特征值（1e-12）、制造稳态无截差、Allen-Cahn 扭结 tanh(x/√2)、Fisher-KPP 的 r*=D|λ̃₁| 与延拓分岔点 μ*=D|λ̃₁|（got 4.924663762 vs ref 4.924663762）。
 - **v4.11.0**：A1 · FDE 严格延续落地 —— Keller 伪弧长延拓 + 牛顿校正严格追踪平衡点分支（可越过折点），逐点按 Matignon 判据算临界阶数 α*(μ)=min 2|arg λ|/π，即 (μ,α) 平面分岔曲线，替代几何采样式 α 扫描；折点 / 分支点 / Hopf 点(α*=1) / α 分岔点(α*(μ)=α) 四类均用 Illinois 假位法精确定位。解析真值：三次折叠两折点精确到 1e-6；径向 Hopf 的 Hopf 点 μ=0、l1=−2；α 分岔参数族 μ_cross=1/tan(απ/2)（α=0.9 得 0.1583844403）；α=1 退化验证与 normalform 一致。dynsys11 / dynsys12 同步。

@@ -145,15 +145,34 @@ def _finite_mask(s):
 # 1. 单条/多条轨迹积分(高精度, 用于时序图与相图)
 # ======================================================================
 def simulate(system, ic, t_end, n_points=14000, rtol=1e-6, atol=1e-8,
-             max_step=0.0025, method="rk4", dt=0.005):
+             max_step=0.0025, method="rk4", dt=0.005, token=None):
     """返回 (t, traj), traj 形如 (dim, n_points); 缺省初值缺失分量补 0
 
     method:
       'rk4'  (默认) 定步长 RK4 —— 与 Dynamics Solver 同级的单遍积分速度,
               非常适合可视化(相图 / 3D / 庞加莱)。
       'rk45' 自适应 Dormand-Prince(solve_ivp), 仅超高精度的特殊需求才启用。
+
+    token:
+      CancelToken 或 None —— 用于长积分的中止与进度上报。
+      ⚠️ 2026-10-20 新增: 此前 runner 无条件传 `token=token`, 而本函数
+      签名里没有该参数 -> `TypeError: simulate() got an unexpected keyword
+      argument 'token'`, 导致 **2.0/3.0/4.0 的时序图与相图跑不出来**
+      (点「开始分析」即炸)。1.0 的 runner 没传 token, 故未暴露。
+
+      ⚠️ 中止能力的边界(有意为之, 不是遗漏):
+        · `rk45` 分支 —— solve_ivp 一次性求解, **无法中途中止**;
+          只在求解**前**检查一次。
+        · `rk4` + Numba 核 —— `_fast_traj` 一次调用跑完所有步,
+          **无法中途中止**; 只在调用**前**检查一次。
+        · `rk4` 回退分支(无 Numba 时的纯 Python 循环) —— **可中途中止**,
+          每 2000 步检查一次。
+      即: 装 Numba 时长积分不可中止(与 1.0 行为一致);
+          未装 Numba 时可中止。这是性能与可中止性的取舍, 见下 TODO。
     """
     ic = _as_ic(ic, system.dim)
+    if token is not None:
+        token.check()
     if method == "rk45" and HAVE_SCIPY:
         tq = np.linspace(0.0, float(t_end), int(n_points))
         sol = solve_ivp(lambda t, y: system.f(t, y[None, :])[0],
@@ -180,6 +199,10 @@ def simulate(system, ic, t_end, n_points=14000, rtol=1e-6, atol=1e-8,
         traj = np.empty((n_step + 1, system.dim), dtype=float)
         traj[0] = s[0]
         for k in range(n_step):
+            # 每 2000 步查一次中止(检查太频繁会拖慢纯 Python 循环)
+            if token is not None and (k % 2000 == 0):
+                token.check()
+                token.report(0.3 * k / max(n_step, 1), "轨迹积分")
             s = rk4_step(system, ts_full[k], s, None, dt)
             traj[k + 1] = s[0]
     else:
