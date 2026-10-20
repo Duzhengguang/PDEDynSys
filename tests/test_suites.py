@@ -20,6 +20,7 @@ SUITES = [
     ("continuation", "verify_continuation.py", "root", None),
     ("poincare_ev",  "verify_poincare_event.py", "root", None),
     ("bifmark",      "verify_bifmark.py", "root", None),
+        ("sim_token",    "verify_simulate_token.py", "root", None),
     ("b8_metrics",   "verify_b8_metrics.py",  "root", None),
     ("models",       "verify_models.py",      "root", None),
     ("startup_cost", "verify_startup_cost.py", "pkg", None),
