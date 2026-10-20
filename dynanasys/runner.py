@@ -23,6 +23,16 @@ _POINT_LETTERS = "PQRSTUVWXYZ"
 _ALL_WORDS = {"", "all", "*", "全部", "所有"}
 
 
+def _is_cancel(exc):
+    """判断异常是否「用户中止」—— 这类异常必须放行, 不能被各分节的
+    `except Exception` 吞成「[XXX] 失败」, 否则点「停止」后日志显示失败、
+    整体运行还走完「完成」流程, 用户以为没停掉。
+
+    CancelToken.check() 抛的是 RuntimeError("已由用户中止")。
+    """
+    return isinstance(exc, RuntimeError) and "中止" in str(exc)
+
+
 def _point_label(idx, ic, dim, italic=True):
     """第 idx 条轨迹的初值符号标签, 形如 P(0.95,0.95,0)
 
@@ -525,6 +535,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
         else:
             eqs = engine.equilibria(system)
     except Exception as exc:
+        if _is_cancel(exc):
+            raise
         eqs = []
         report.append(f"[平衡点] 求解失败: {exc}")
     if eqs and is_frac:
@@ -668,6 +680,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                             "请降低截面值或更换变量")
                 report.append("    请改换截面变量/截面值, 或延长采样时间")
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[庞加莱截面] 失败: {exc}")
         rep(0.35, "庞加莱截面完成")
 
@@ -701,6 +715,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                         xs, ys, r"\alpha", info["record"], view=cfg.bf_view,
                         **scatter_kw("bf"))
             except Exception as exc:
+                if _is_cancel(exc):
+                    raise
                 report.append(f"[α 分岔图] 失败: {exc}")
             rep(0.75, "α 分岔图完成")
         elif not system.param_names:
@@ -785,6 +801,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                                       f"扫描与采样仍跑满全区间): {'; '.join(_rng)}")
 
             except Exception as exc:
+                if _is_cancel(exc):
+                    raise
                 report.append(f"[分岔图] 失败: {exc}")
         rep(0.75, "分岔图完成")
 
@@ -824,6 +842,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                 figs += plotting.plot_lyapunov(
                     pvals, le, cfg.le_param or system.param_names[0])
             except Exception as exc:
+                if _is_cancel(exc):
+                    raise
                 report.append(f"[Lyapunov 谱] 失败: {exc}")
         rep(0.95, "Lyapunov 谱完成")
 
@@ -861,6 +881,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                               + ", ".join(f"{fp:.4f} Hz" for fp in fpk)
                               + f" (df={sp['info']['df']:.4g} Hz)")
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[功率谱] 失败: {exc}")
         rep(0.80, "功率谱完成")
 
@@ -885,6 +907,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                           f"标签外(非平衡点吸引)像元 {cnt[-1] if cnt else 0}, "
                           f"失衡/发散 {b['info']['n_fail']}")
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[吸引子盆] 失败: {exc}")
         rep(0.85, "吸引子盆完成")
 
@@ -914,6 +938,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                 if cfg.scan_metric == "le1" and "n_chaos" in sp["info"]:
                     report.append(f"    λ₁>0(混沌)参数点: {sp['info']['n_chaos']}")
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[双参数扫描] 失败: {exc}")
         rep(0.90, "双参数扫描完成")
 
@@ -938,6 +964,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                 f"(有效尺度 {bd['info']['n_scales']}/"
                 f"{bd['info']['n_scales_total']})")
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[分形维] 失败: {exc}")
         rep(0.92, "分形维完成")
 
@@ -1116,6 +1144,8 @@ def _run_all_stochastic_impl(system, cfg, token=None, log=print):
     try:
         eqs = sde.equilibria(system)
     except Exception as exc:
+        if _is_cancel(exc):
+            raise
         eqs = []
         report.append(f"[平衡点] 求解失败: {exc}")
     if eqs:
@@ -1157,6 +1187,8 @@ def _run_all_stochastic_impl(system, cfg, token=None, log=print):
                     f"[MC 系综] {n_mc} 条样本轨道, 用于相图叠加"
                     f"(随机系统的吸引子是不变测度, 单条轨道不足以体现)")
             except Exception as exc:
+                if _is_cancel(exc):
+                    raise
                 report.append(f"[MC 系综] 失败: {exc}")
 
     # ---------------- 3. 时序图/ 相图 ----------------
@@ -1268,6 +1300,8 @@ def _run_all_stochastic_impl(system, cfg, token=None, log=print):
                         (xs, ys), var_names, plane_label=info.get("plane", ""),
                         **scatter_kw("pc"))
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[随机庞加莱截面] 失败: {exc}")
 
     # ---------------- 5. 分岔图(扫噪声强度) ----------------
@@ -1296,6 +1330,8 @@ def _run_all_stochastic_impl(system, cfg, token=None, log=print):
                     xs, ys, param_name=info["scan_param"],
                     var_name=info["record"], **scatter_kw("bf"))
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[随机分岔图] 失败: {exc}")
 
     # ---------------- 6. 对数 Lyapunov 指数 ----------------
@@ -1315,6 +1351,8 @@ def _run_all_stochastic_impl(system, cfg, token=None, log=print):
             unstable = bool(lam > 1e-3)
             report.append(f"    结论: {'随机不稳定(λ>0)' if unstable else '几乎必然指数稳定(λ<0)'}")
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[对数 Lyapunov 指数] 失败: {exc}")
 
     # ---------------- 8. 扩展分析 (v3.2 新增: 随机路径接入) ----------------
@@ -1376,6 +1414,8 @@ def _run_all_stochastic_impl(system, cfg, token=None, log=print):
             report.append(f"    口径: {spec_note}; 随机系统的谱线本就比确定性系统宽, "
                           f"主峰变宽属正常展宽效应")
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[功率谱] 失败: {exc}")
         rep(0.85, "功率谱完成")
 
@@ -1408,6 +1448,8 @@ def _run_all_stochastic_impl(system, cfg, token=None, log=print):
             report.append(f"    口径: {spec_note}; 随机系统的点云厚度会"
                           f"使 D 略高于确定性吸引子, 属正常")
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[分形维] 失败: {exc}")
         rep(0.90, "分形维完成")
 
@@ -1448,6 +1490,8 @@ def _run_all_stochastic_impl(system, cfg, token=None, log=print):
                           "与确定性 λ₁>0 判混沌含义不同; "
                           "同一参数点建议换几个随机种子复核")
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[双参数扫描] 失败: {exc}")
         rep(0.95, "双参数扫描完成")
 
@@ -1527,6 +1571,8 @@ def _run_all_stochastic_impl(system, cfg, token=None, log=print):
                     report.append("    注: 随机系统的吸引子是概率云, 此图"
                               "给的是平衡点吸引质量分布(非确定性盆边界)")
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[吸引子盆] 失败: {exc}")
         rep(0.97, "吸引子盆完成")
 
