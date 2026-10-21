@@ -165,7 +165,7 @@ class App(tk.Tk):
                          state=tk.DISABLED)
 
     def _update_save_btn_state(self):
-        """有图则可用, 无图/计算中则置灰(结果区按钮与图片菜单项同步)"""
+        """有图则可用, 无图/计算中则置灰(仅结果区「保存所有图片」按钮)"""
         busy = self.worker is not None and self.worker.is_alive()
         enabled = bool(self.figs) and not busy
         st = tk.NORMAL if enabled else tk.DISABLED
@@ -173,20 +173,6 @@ class App(tk.Tk):
         if btn is not None:
             btn.configure(state=st,
                           bg=self.SAVE_BG if enabled else self.SAVE_BG_OFF)
-        menu = getattr(self, "img_menu", None)
-        if menu is not None:
-            menu.entryconfig(0, state=st)   # 保存所有图片
-            menu.entryconfig(1, state=st)   # 另存当前图…
-
-    def _popup_menu(self, menu, widget):
-        """在 widget 正下方弹出下拉菜单(tk_popup 在所有平台均可靠,
-        比 tk.Menubutton 原生关联更稳定, 不会出现点击无响应)。"""
-        try:
-            x = widget.winfo_rootx()
-            y = widget.winfo_rooty() + widget.winfo_height()
-            menu.tk_popup(x, y)
-        finally:
-            menu.grab_release()
 
     def _set_running(self, running):
         """计算中禁用各「开始」按钮、启用各「停止」按钮"""
@@ -220,37 +206,7 @@ class App(tk.Tk):
         # 运行/停止入口已模块化: 各分析页签各自带「开始/停止」按钮
         # (基础性分析/扩展分析/周期性分析/复杂性分析/余维分岔/同宿检测/通用计算),
         # 顶部不再放全局运行按钮; 「作图」菜单保留「全部分析(按勾选项)」。
-        # ---------------- 图片菜单: 保存所有图片 / 另存当前图 / 打开输出目录 ----------------
-        self.img_menu = tk.Menu(self, tearoff=0, font=("Microsoft YaHei", 10))
-        self.img_menu.add_command(label="保存所有图片", command=self.on_save_all)
-        self.img_menu.add_command(label="另存当前图…", command=self.on_save_current)
-        self.img_menu.add_separator()
-        self.img_menu.add_command(label="打开输出目录", command=self.open_outdir)
-        self.img_menu_btn = tk.Button(
-            top, text="图片 ▾",
-            command=lambda: self._popup_menu(self.img_menu, self.img_menu_btn),
-            bg=self.SAVE_BG, fg="white",
-            activebackground=self.SAVE_BG, activeforeground="white",
-            font=("Microsoft YaHei", 10, "bold"),
-            padx=12, pady=5, relief=tk.RAISED, cursor="hand2")
-        self.img_menu_btn.pack(side=tk.LEFT, padx=(10, 0))
-
-        # ---------------- 模型菜单: 保存模型 / 导出模型 / 导入模型 ----------------
-        self.model_menu = tk.Menu(self, tearoff=0, font=("Microsoft YaHei", 10))
-        self.model_menu.add_command(label="保存模型", command=self.on_save_model)
-        self.model_menu.add_separator()
-        self.model_menu.add_command(label="导出模型…", command=self.on_export_models)
-        self.model_menu.add_command(label="导入模型…", command=self.on_import_models)
-        self.model_menu.add_separator()
-        self.model_menu.add_command(label="删除模型…", command=self.on_delete_model)
-        self.model_menu_btn = tk.Button(
-            top, text="模型 ▾",
-            command=lambda: self._popup_menu(self.model_menu, self.model_menu_btn),
-            bg=self.SAVE_MODEL_BG, fg="white",
-            activebackground=self.SAVE_MODEL_BG, activeforeground="white",
-            font=("Microsoft YaHei", 10, "bold"),
-            padx=12, pady=5, relief=tk.RAISED, cursor="hand2")
-        self.model_menu_btn.pack(side=tk.LEFT, padx=6)
+        # 图片/模型功能已迁入菜单栏: 图片三项见「作图」菜单, 模型四项见「模型」菜单
 
         # ---------------- 底部: 进度条 + 日志 ----------------
         # 先 pack 底部与顶部, 最后 pack 可伸缩主体: 保证窗口变小时
@@ -6194,6 +6150,15 @@ class App(tk.Tk):
                            command=self.on_import_data)
         mb.add_cascade(label="数据", menu=m_data, underline=0)
 
+        # ---------------- 模型 ----------------
+        m_model = tk.Menu(mb, tearoff=0, font=self.MENU_FONT)
+        m_model.add_command(label="保存当前系统为模型", command=self.on_save_model)
+        m_model.add_command(label="导出模型…", command=self.on_export_models)
+        m_model.add_command(label="导入模型…", command=self.on_import_models)
+        m_model.add_separator()
+        m_model.add_command(label="删除模型…", command=self.on_delete_model)
+        mb.add_cascade(label="模型", menu=m_model, underline=0)
+
         # ---------------- 作图 ----------------
         m_plot = tk.Menu(mb, tearoff=0, font=self.MENU_FONT)
         for lab, kind in (("时序图", "time"),
@@ -6216,6 +6181,10 @@ class App(tk.Tk):
                            command=lambda: self._run_extended("boxdim"))
         m_plot.add_separator()
         m_plot.add_command(label="全部分析 (按勾选项)", command=self.on_run)
+        m_plot.add_separator()
+        m_plot.add_command(label="保存当前图…", command=self.on_save_current)
+        m_plot.add_command(label="保存所有图片…", command=self.on_save_all)
+        m_plot.add_command(label="打开输出目录", command=self.open_outdir)
         mb.add_cascade(label="作图", menu=m_plot, underline=0)
 
         # ---------------- 帮助 ----------------
