@@ -357,39 +357,6 @@ class App(tk.Tk):
         ttk.Label(tf, text="采样点数:").pack(side=tk.LEFT, padx=(12, 0))
         self.npts_var = tk.StringVar(value="14000")
         ttk.Entry(tf, textvariable=self.npts_var, width=8).pack(side=tk.LEFT, padx=4)
-        ttk.Label(tf, text="只画时间区间:").pack(side=tk.LEFT, padx=(12, 0))
-        self.plot_t0_var = tk.StringVar(value="")
-        ttk.Entry(tf, textvariable=self.plot_t0_var, width=8).pack(side=tk.LEFT, padx=4)
-        ttk.Label(tf, text="~").pack(side=tk.LEFT)
-        # 结束时间默认跟随积分时长(轨迹的最后一个时间点);
-        # 用户一旦手动改过, 就不再被T 的后续改动覆盖。
-        self.plot_t1_var = tk.StringVar(value=self.t_end_var.get())
-        self._plot_t1_manual = False
-        self._t1_syncing = False          # 程序化回填标记, 防止被当成用户编辑
-        ttk.Entry(tf, textvariable=self.plot_t1_var, width=8).pack(side=tk.LEFT, padx=4)
-        # 时序图纵轴上下留白(比例系数 k, 留白=k*(变量振幅); 默认0=现行方案)
-        yf = ttk.Frame(f)
-        yf.pack(fill=tk.X, pady=(2, 0))
-        ttk.Label(yf, text="时序图上下留白:").pack(side=tk.LEFT)
-        self.ts_ypad_var = tk.StringVar(value="0")
-        ttk.Entry(yf, textvariable=self.ts_ypad_var, width=8).pack(
-            side=tk.LEFT, padx=4)
-        ttk.Label(yf, text="(×振幅, 默认0=现行; 负=裁切)").pack(side=tk.LEFT)
-
-        def _t1_edited(*_a):
-            if not self._t1_syncing:
-                self._plot_t1_manual = True
-
-        def _t_changed(*_a):
-            if not self._plot_t1_manual:
-                self._t1_syncing = True
-                try:
-                    self.plot_t1_var.set(self.t_end_var.get().strip())
-                finally:
-                    self._t1_syncing = False
-
-        self.plot_t1_var.trace_add("write", _t1_edited)
-        self.t_end_var.trace_add("write", _t_changed)
 
  # ---------- 图片尺寸: 长度 / 宽度 / DPI ----------
         sf = ttk.LabelFrame(f, text="图片尺寸")
@@ -537,6 +504,44 @@ class App(tk.Tk):
         leftcol.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, anchor=tk.N)
         rightcol = ttk.Frame(body)
         rightcol.pack(side=tk.LEFT, fill=tk.Y, anchor=tk.N, padx=(12, 0))
+
+        # ---------- 时序图显示 (由「系统定义」页迁入) ----------
+        tsf = ttk.LabelFrame(leftcol, text="时序图显示")
+        tsf.pack(fill=tk.X)
+        tt = ttk.Frame(tsf)
+        tt.pack(fill=tk.X, pady=2)
+        ttk.Label(tt, text="只画时间区间:").pack(side=tk.LEFT)
+        self.plot_t0_var = tk.StringVar(value="")
+        ttk.Entry(tt, textvariable=self.plot_t0_var, width=8).pack(
+            side=tk.LEFT, padx=4)
+        ttk.Label(tt, text="~").pack(side=tk.LEFT)
+        self.plot_t1_var = tk.StringVar(value=self.t_end_var.get())
+        self._plot_t1_manual = False
+        self._t1_syncing = False          # 程序化回填标记, 防止被当成用户编辑
+        ttk.Entry(tt, textvariable=self.plot_t1_var, width=8).pack(
+            side=tk.LEFT, padx=4)
+        yf = ttk.Frame(tsf)
+        yf.pack(fill=tk.X, pady=(2, 0))
+        ttk.Label(yf, text="时序图上下留白:").pack(side=tk.LEFT)
+        self.ts_ypad_var = tk.StringVar(value="0")
+        ttk.Entry(yf, textvariable=self.ts_ypad_var, width=8).pack(
+            side=tk.LEFT, padx=4)
+        ttk.Label(yf, text="(×振幅, 默认0=现行; 负=裁切)").pack(side=tk.LEFT)
+
+        def _t1_edited(*_a):
+            if not self._t1_syncing:
+                self._plot_t1_manual = True
+
+        def _t_changed(*_a):
+            if not self._plot_t1_manual:
+                self._t1_syncing = True
+                try:
+                    self.plot_t1_var.set(self.t_end_var.get().strip())
+                finally:
+                    self._t1_syncing = False
+
+        self.plot_t1_var.trace_add("write", _t1_edited)
+        self.t_end_var.trace_add("write", _t_changed)
 
         # ---------- 庞加莱 (左栏, 原位) ----------
         pf = ttk.LabelFrame(leftcol, text="庞加莱截面")
