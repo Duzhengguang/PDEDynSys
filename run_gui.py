@@ -419,25 +419,8 @@ class App(tk.Tk):
         f = ttk.Frame(nb, padding=8)
         nb.add(f, text="基础性分析")
 
-        # ---------- 本页专属 运行/停止(只跑本页勾选的分析项目) ----------
-        arow = ttk.Frame(f)
-        arow.pack(fill=tk.X, pady=(0, 6))
-        ttk.Label(arow, text="本页分析:", foreground="#666").pack(side=tk.LEFT,
-                                                                  pady=4)
-        self.ana_run_btn = tk.Button(
-            arow, text="开始分析", command=self.on_analysis_run,
-            bg=self.RUN_BG, fg="white",
-            font=("Microsoft YaHei", 11, "bold"),
-            padx=14, pady=5, relief=tk.RAISED, cursor="hand2",
-            disabledforeground="white")
-        self.ana_run_btn.pack(side=tk.RIGHT)
-        self.ana_stop_btn = tk.Button(
-            arow, text="停止分析", command=self.on_stop,
-            bg="#9aa0a6", fg="white",
-            font=("Microsoft YaHei", 11, "bold"),
-            padx=10, pady=5, relief=tk.RAISED, cursor="hand2",
-            state=tk.DISABLED, disabledforeground="white")
-        self.ana_stop_btn.pack(side=tk.RIGHT, padx=(0, 8))
+        # ---------- 本页 运行/停止 按钮: 已下移到「时序图显示」右侧 ----------
+        # (原为页首独占一行、右对齐; 现与「时序图显示」同处一行, 见下方主体两栏)
 
         # ---------- 分析项目: 左列快速项 / 右列慢速项 ----------
         box = ttk.LabelFrame(f, text="分析项目")
@@ -505,9 +488,13 @@ class App(tk.Tk):
         rightcol = ttk.Frame(body)
         rightcol.pack(side=tk.LEFT, fill=tk.Y, anchor=tk.N, padx=(12, 0))
 
-        # ---------- 时序图显示 (由「系统定义」页迁入) ----------
-        tsf = ttk.LabelFrame(leftcol, text="时序图显示")
-        tsf.pack(fill=tk.X)
+        # ---------- 时序图显示 (由「系统定义」页迁入) + 本页 运行/停止 ----------
+        # 两个按钮原在页首独占一行(右对齐), 现下移到「时序图显示」框右侧,
+        # 与它们所驱动的本页分析项目处在同一视线上。
+        tsrow = ttk.Frame(leftcol)
+        tsrow.pack(fill=tk.X)
+        tsf = ttk.LabelFrame(tsrow, text="时序图显示")
+        tsf.pack(side=tk.LEFT, anchor=tk.N)
         tt = ttk.Frame(tsf)
         tt.pack(fill=tk.X, pady=2)
         ttk.Label(tt, text="只画时间区间:").pack(side=tk.LEFT)
@@ -542,6 +529,24 @@ class App(tk.Tk):
 
         self.plot_t1_var.trace_add("write", _t1_edited)
         self.t_end_var.trace_add("write", _t_changed)
+
+        # 本页 运行/停止: 停止在左、开始在右(与页首原布局次序一致)
+        tsbtn = ttk.Frame(tsrow)
+        tsbtn.pack(side=tk.LEFT, anchor=tk.N, padx=(10, 0))
+        self.ana_stop_btn = tk.Button(
+            tsbtn, text="停止分析", command=self.on_stop,
+            bg="#9aa0a6", fg="white",
+            font=("Microsoft YaHei", 11, "bold"),
+            padx=10, pady=5, relief=tk.RAISED, cursor="hand2",
+            state=tk.DISABLED, disabledforeground="white")
+        self.ana_stop_btn.pack(side=tk.LEFT, padx=(0, 6))
+        self.ana_run_btn = tk.Button(
+            tsbtn, text="开始分析", command=self.on_analysis_run,
+            bg=self.RUN_BG, fg="white",
+            font=("Microsoft YaHei", 11, "bold"),
+            padx=14, pady=5, relief=tk.RAISED, cursor="hand2",
+            disabledforeground="white")
+        self.ana_run_btn.pack(side=tk.LEFT)
 
         # ---------- 庞加莱 (左栏, 原位) ----------
         pf = ttk.LabelFrame(leftcol, text="庞加莱截面")
