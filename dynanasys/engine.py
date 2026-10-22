@@ -171,6 +171,16 @@ def simulate(system, ic, t_end, n_points=14000, rtol=1e-6, atol=1e-8,
           未装 Numba 时可中止。这是性能与可中止性的取舍, 见下 TODO。
     """
     ic = _as_ic(ic, system.dim)
+    # ---- 分数阶系统: 0<α<1 转交 fengine 的 Caputo PECE 积分器 ----
+    # α=1 (is_fractional=False) 自动落到下面的整数阶 rk4 路径, 与旧版一致。
+    # ⚠️ 这段分派曾于 v1.5.1 的 Hermite 事件定位改造(c29d846)中被误删 ——
+    #    engine.py 是八版红线文件, 一处丢失即污染全部 6 个含分数阶的版本
+    #    (时序/相图/庞加莱全部退化成 α=1 积分)。已由
+    #    verify_frac_integration.py 常态化盯防。
+    if getattr(system, "is_fractional", False):
+        from . import fengine                  # 局部导入: 避免模块级循环
+        return fengine.simulate(system, ic, t_end, n_points, dt=dt,
+                                token=token)
     if token is not None:
         token.check()
     if method == "rk45" and HAVE_SCIPY:
@@ -475,6 +485,23 @@ def bifurcation(system, scan_param, p_start, p_end, n_steps,
              单初值 -> xs/ys 为一维数组(与历史行为完全一致)
              多初值 -> xs/ys 为 list(每元素一组的一维数组), info["n_groups"]=组数
     """
+    # ---- 分数阶系统: α 与 a/b/c/d 均走真 Caputo PECE 积分 ----
+    # α=1 (is_fractional=False) 自动落到下面的整数阶路径, 与旧版一致。
+    # ⚠️ 同样曾于 c29d846 中被误删, 详见 simulate() 处的说明。
+    if getattr(system, "is_fractional", False):
+        from . import fengine
+        if fengine.is_alpha_name(scan_param):
+            a_start = max(float(p_start), 0.05)   # 避开 α→0 的 Caputo 奇异位
+            return fengine.alpha_bifurcation(
+                system, a_start, float(p_end), n_steps, ic=ic,
+                t_trans=t_trans, t_win=t_win, dt=dt, plane_var=plane_var,
+                plane_val=plane_val, direction=direction,
+                record_var=record_var, token=token)
+        return fengine.param_bifurcation(
+            system, scan_param, p_start, p_end, n_steps, ic=ic,
+            t_trans=t_trans, t_win=t_win, dt=dt, plane_var=plane_var,
+            plane_val=plane_val, direction=direction, record_var=record_var,
+            token=token, ic_multi=ic_multi, mode=mode, method=method)
     values = np.linspace(float(p_start), float(p_end), int(n_steps) + 1)
     dim = system.dim
     pv = dim - 1 if plane_var is None else _var_index(system, plane_var)
