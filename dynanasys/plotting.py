@@ -1499,18 +1499,76 @@ def plot_phase_3d(results, var_names, triples=None, size=FIG_INCH1, elev=26,
 # ======================================================================
 # 3. 庞加莱截面
 # ======================================================================
+def _is_multi_series(data, depth):
+    """判断传入的是「多组序列」还是「单组序列」
+
+    depth=1 : 元素本身是一维序列        (plot_poincare 的 vals)
+    depth=2 : 元素本身是 (x, y) 二元组  (plot_poincare_scatter 的 pts2)
+
+    ⚠️ 绝不能用 isinstance(data, (list, tuple)) 判定 —— 单组散点的入参
+    本身就是 (x, y) 元组, 会被误判成"多组", 于是把 x 数组当成一组、
+    把 y 数组的第一个元素当成 y, 结果整张图只画出一个点。
+    """
+    if not isinstance(data, (list, tuple)) or len(data) == 0:
+        return False
+    first = data[0]
+    if depth == 1:
+        return np.ndim(first) > 0
+    return (isinstance(first, (list, tuple)) and len(first) == 2
+            and np.ndim(first[0]) > 0)
+
+
 def plot_poincare(vals, var_names, plane_label="", size=FIG_INCH1, color=BLACK,
-                  ms=6.0, marker="点", style=None):
+                  ms=6.0, marker="点", style=None, group_labels=None):
+    """庞加莱返回映射。
+
+    vals 可以是一维(单初值, 历史行为)或等长 list(多初值分组叠加)。
+    多初值: 每组用 series_props 的配色循环取色并加图例, 与「分岔图」同一套
+    逻辑 —— 点集重合说明落进同一吸引子, 明显分裂说明存在多个吸引子。
+    单初值时**不画图例**, 与旧版逐点一致。
+    group_labels : list[str] | None  各组图例标签(形如 P(0.95,0.95,0))。
+    """
     st = style_kwarg(style)
     fig, ax = new_fig(size, style=st)
-    c0, _ls, _lw, _mk = st.series_props(0, marker_cycle=True)
-    color = _scatter_color(color, c0)
     mk, filled = SCATTER_MARKERS.get(marker, (".", True))
-    # 相邻两次穿越构成返回映射: (v_n, v_{n+1}), 不能用roll(会错配首尾)
-    ax.plot(vals[:-1], vals[1:], marker=mk, ms=ms, ls="none",
-            markerfacecolor=color if filled else "none",
-            markeredgecolor=color, alpha=0.85)
-    lim = float(np.max(np.abs(vals))) * 1.08 if vals.size else 1.0
+
+    multi = _is_multi_series(vals, 1)
+    labels_used = []
+    if multi:
+        for k, g in enumerate(vals):
+            g = np.asarray(g, dtype=float).ravel()
+            if g.size < 2:
+                continue
+            c_k, _ls_k, _lw_k, _mk_k = st.series_props(k, marker_cycle=True)
+            # 初值点1(下标 0)手动填写的「颜色」生效(留空=配色方案循环色)
+            if k == 0 and color is not None:
+                c_k = _scatter_color(color, c_k)
+            lbl = None
+            if group_labels is not None and k < len(group_labels):
+                lbl = str(group_labels[k])
+            if lbl:
+                labels_used.append(lbl)
+            # 相邻两次穿越构成返回映射: (v_n, v_{n+1}), 不能用roll(会错配首尾)
+            ax.plot(g[:-1], g[1:], marker=mk, ms=ms, ls="none",
+                    markerfacecolor=c_k if filled else "none",
+                    markeredgecolor=c_k, alpha=0.85, label=lbl)
+        if group_labels is not None:
+            _ncol, _nrows, _fs = _legend_ncol(labels_used, ax, st)
+            # 单行沿用 top_legend 默认预留; 多行才加高, 免得第二行压住曲线
+            _pad = 0.10 if _nrows <= 1 else (0.06 + 0.08 * _nrows)
+            top_legend(ax, ncol=_ncol, style=st, pad=_pad, fontsize=_fs)
+        _all = [np.asarray(g, dtype=float).ravel() for g in vals]
+        _all = [g for g in _all if g.size]
+        lim = (float(np.max(np.abs(np.concatenate(_all)))) * 1.08
+               if _all else 1.0)
+    else:
+        c0, _ls, _lw, _mk = st.series_props(0, marker_cycle=True)
+        color = _scatter_color(color, c0)
+        # 相邻两次穿越构成返回映射: (v_n, v_{n+1}), 不能用roll(会错配首尾)
+        ax.plot(vals[:-1], vals[1:], marker=mk, ms=ms, ls="none",
+                markerfacecolor=color if filled else "none",
+                markeredgecolor=color, alpha=0.85)
+        lim = float(np.max(np.abs(vals))) * 1.08 if vals.size else 1.0
     ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim)
     ax.set_xlabel(rf"${var_names[0]}_n$")
     ax.set_ylabel(rf"${var_names[0]}_{{n+1}}$")
@@ -1522,17 +1580,55 @@ def plot_poincare(vals, var_names, plane_label="", size=FIG_INCH1, color=BLACK,
 
 
 def plot_poincare_scatter(pts2, var_names, plane_label="", size=FIG_INCH1,
-                          color=BLACK, ms=8.0, marker="点", style=None):
-    """pts2: (x, y) 两个分量的截面散点(原 poincare_py.py 的散点图形式)"""
+                          color=BLACK, ms=8.0, marker="点", style=None,
+                          group_labels=None):
+    """pts2: (x, y) 两个分量的截面散点(原 poincare_py.py 的散点图形式)
+
+    多初值: pts2 传 list[(x, y), ...] 时按配色循环取色 + 图例, 与
+    「分岔图」同一套逻辑; 单组时行为与旧版逐点一致。
+    """
     st = style_kwarg(style)
     fig, ax = new_fig(size, style=st)
-    c0, _ls, _lw, _mk = st.series_props(0, marker_cycle=True)
-    color = _scatter_color(color, c0)
     mk, filled = SCATTER_MARKERS.get(marker, (".", True))
-    ax.scatter(pts2[0], pts2[1], s=ms * 4, marker=mk,
-               facecolor=color if filled else "none", edgecolor=color,
-               linewidths=0 if filled else 0.6)
-    lim = max(float(np.max(np.abs(pts2[0]))), float(np.max(np.abs(pts2[1])))) * 1.08
+
+    multi = _is_multi_series(pts2, 2)
+    labels_used = []
+    if multi:
+        for k, g in enumerate(pts2):
+            gx = np.asarray(g[0], dtype=float).ravel()
+            gy = np.asarray(g[1], dtype=float).ravel()
+            if gx.size == 0 or gy.size == 0:
+                continue
+            c_k, _ls_k, _lw_k, _mk_k = st.series_props(k, marker_cycle=True)
+            # 初值点1(下标 0)手动填写的「颜色」生效(留空=配色方案循环色)
+            if k == 0 and color is not None:
+                c_k = _scatter_color(color, c_k)
+            lbl = None
+            if group_labels is not None and k < len(group_labels):
+                lbl = str(group_labels[k])
+            if lbl:
+                labels_used.append(lbl)
+            ax.scatter(gx, gy, s=ms * 4, marker=mk,
+                       facecolor=c_k if filled else "none", edgecolor=c_k,
+                       linewidths=0 if filled else 0.6, label=lbl)
+        if group_labels is not None:
+            _ncol, _nrows, _fs = _legend_ncol(labels_used, ax, st)
+            _pad = 0.10 if _nrows <= 1 else (0.06 + 0.08 * _nrows)
+            top_legend(ax, ncol=_ncol, style=st, pad=_pad, fontsize=_fs)
+        _mx = [float(np.max(np.abs(np.asarray(g[0], float).ravel())))
+               for g in pts2 if np.asarray(g[0], float).size]
+        _my = [float(np.max(np.abs(np.asarray(g[1], float).ravel())))
+               for g in pts2 if np.asarray(g[1], float).size]
+        lim = (max(_mx + [0.0]) if _mx else 0.0)
+        lim = max(lim, max(_my + [0.0]) if _my else 0.0) * 1.08
+    else:
+        c0, _ls, _lw, _mk = st.series_props(0, marker_cycle=True)
+        color = _scatter_color(color, c0)
+        ax.scatter(pts2[0], pts2[1], s=ms * 4, marker=mk,
+                   facecolor=color if filled else "none", edgecolor=color,
+                   linewidths=0 if filled else 0.6)
+        lim = max(float(np.max(np.abs(pts2[0]))),
+                  float(np.max(np.abs(pts2[1])))) * 1.08
     ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim)
     ax.set_xlabel(rf"${var_names[0]}$")
     ax.set_ylabel(rf"${var_names[1]}$")

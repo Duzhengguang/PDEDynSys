@@ -316,6 +316,10 @@ class AnalysisConfig:
                  pc_plane_var=None, pc_plane_val=0.0,
                  pc_direction="up", pc_record_var=None,
                  pc_as_map=True,
+                 # 多初值庞加莱: True 且初值列表有 2 组以上时, 每组各算一遍
+                 # 截面并叠加成一张图(配色/图例与分岔图同一套)。
+                 # False = 只取第一组初值(与旧版逐点一致)。
+                 pc_multi_ic=False,
                  # --- 分岔 ---
                  bf_param="", bf_start=0.0, bf_end=6.0, bf_steps=200,
                  bf_method="poincare", bf_mode="fixed",
@@ -375,6 +379,7 @@ class AnalysisConfig:
         self.pc_direction = pc_direction
         self.pc_record_var = pc_record_var
         self.pc_as_map = pc_as_map
+        self.pc_multi_ic = bool(pc_multi_ic)
 
         self.bf_param = bf_param
         self.bf_start = float(bf_start)
@@ -636,28 +641,74 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
     # ---------------- 4. 庞加莱截面 ----------------
     if cfg.do_poincare:
         try:
-            vals, info = engine.poincare_section(
-                system, cfg.ic_list[0], t_trans=cfg.pc_t_trans,
-                t_win=cfg.pc_t_win, dt=cfg.pc_dt,
-                plane_var=cfg.pc_plane_var, plane_val=cfg.pc_plane_val,
-                direction=cfg.pc_direction, record_var=cfg.pc_record_var)
+            multi_ic = bool(getattr(cfg, "pc_multi_ic", False))
+            groups = []
+            first = None            # 第一次尝试的组 (vals, info, ic)
+            if multi_ic and len(cfg.ic_list) > 1:
+                for gi, gic in enumerate(cfg.ic_list):
+                    gv, ginfo = engine.poincare_section(
+                        system, gic, t_trans=cfg.pc_t_trans,
+                        t_win=cfg.pc_t_win, dt=cfg.pc_dt,
+                        plane_var=cfg.pc_plane_var,
+                        plane_val=cfg.pc_plane_val,
+                        direction=cfg.pc_direction,
+                        record_var=cfg.pc_record_var)
+                    if first is None:
+                        first = (gv, ginfo, gic)
+                    if gv.size >= 2:
+                        groups.append((gv, ginfo, gic))
+                    else:
+                        report.append(
+                            f"[庞加莱截面] 初值组{gi + 1} 交点不足"
+                            f"({ginfo.get('n_cross', 0)} 个), 已跳过该组")
+            else:
+                gv, ginfo = engine.poincare_section(
+                    system, cfg.ic_list[0], t_trans=cfg.pc_t_trans,
+                    t_win=cfg.pc_t_win, dt=cfg.pc_dt,
+                    plane_var=cfg.pc_plane_var, plane_val=cfg.pc_plane_val,
+                    direction=cfg.pc_direction, record_var=cfg.pc_record_var)
+                first = (gv, ginfo, cfg.ic_list[0])
+                if gv.size >= 2:
+                    groups.append(first)
+
+            vals, info = first[0], first[1]
             data["poincare"] = (vals, info)
             report.append(f"[庞加莱截面] {info['plane']}, 记录 {info['record']}: "
                           f"交点 {info['n_cross']} 个, "
                           f"范围 [{info['range'][0]:.3f}, {info['range'][1]:.3f}]")
-            if vals.size >= 2:
+            if len(groups) > 1:
+                report.append(
+                    f"    [多初值] 共 {len(groups)} 组初值各算一遍截面并叠加成"
+                    f"一张图; 点集重合=同一吸引子, 明显分裂=存在多个吸引子")
+                for gi, (_gv, _gi, gic) in enumerate(groups, 1):
+                    report.append(f"      组{gi}: "
+                                  f"({', '.join(f'{v:g}' for v in gic)})")
+            if groups:
+                # 组标签写进图例, 便于对照(与分岔图同一套标签)
+                glabels = ([_point_label(i, g[2], system.dim)
+                            for i, g in enumerate(groups)]
+                           if len(groups) > 1 else None)
+                others = [k for k in range(system.dim)
+                          if k != (system.dim - 1)]
                 if cfg.pc_as_map:
+                    gvals = ([g[0] for g in groups] if len(groups) > 1
+                             else vals)
                     figs += plotting.plot_poincare(
-                        vals, var_names, info["plane"], **scatter_kw("pc"))
+                        gvals, var_names, info["plane"],
+                        group_labels=glabels, **scatter_kw("pc"))
                 else:
                     # x-y 平面散点: 取交点全分量中除截面变量外的两个坐标
-                    pts = info.get("pts")
-                    others = [k for k in range(system.dim)
-                              if k != (system.dim - 1)]
+                    if len(groups) > 1:
+                        gpts = []
+                        for (_gv, ginfo, _gic) in groups:
+                            p2 = ginfo.get("pts")
+                            gpts.append((p2[:, others[0]], p2[:, others[1]]))
+                    else:
+                        pts = info.get("pts")
+                        gpts = (pts[:, others[0]], pts[:, others[1]])
                     figs += plotting.plot_poincare_scatter(
-                        (pts[:, others[0]], pts[:, others[1]]),
-                        [var_names[others[0]], var_names[others[1]]],
-                        info["plane"], **scatter_kw("pc"))
+                        gpts, [var_names[others[0]], var_names[others[1]]],
+                        info["plane"], group_labels=glabels, **scatter_kw("pc"))
             else:
                 tr = info.get("traj")
                 if tr is not None:
