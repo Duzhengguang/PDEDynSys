@@ -349,7 +349,16 @@ def _char_mats(A, B, tau, z):
 
 
 def _rho(A, B):
-    return float(max(np.abs(A).max(), np.abs(B).max()))
+    """围线半径用的范数: ‖A‖∞ + ‖B‖∞, 其中 ‖·‖∞ 是 **induced 无穷范数(最大行和)**。
+
+    文件头与 unstable_count 的完备性论证都依赖这个 bound:
+    Re λ ≥ 0 时 |λ| ≤ ‖A‖∞ + ‖B‖∞, 故全部失稳根必在围线内。
+    注意**不是**逐元素最大 ‖·‖_max —— 逐元素最大 ≤ 最大行和, 用它做半径
+    会让围线偏小, dim≥2 时失稳根可能漏在围线外 ⇒ unstable_count 少算 ⇒
+    把『不稳定』误判成『稳定』。
+    """
+    return float(max(np.abs(A).sum(axis=1).max(),
+                      np.abs(B).sum(axis=1).max()))
 
 
 def unstable_count(A, B, tau):
