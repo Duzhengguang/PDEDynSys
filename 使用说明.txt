@@ -1,4 +1,4 @@
-DynAnaSys (Dynamic Analysis System) — 动力系统分析系统  v4.19.0
+DynAnaSys (Dynamic Analysis System) — 动力系统分析系统  v4.20.0
 ================================================================
 
 【启动】
