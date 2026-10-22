@@ -1740,12 +1740,19 @@ class App(tk.Tk):
 
         self._set_running(True)
         btn.configure(state=tk.DISABLED)
-        self._log("=" * 60)
-        self._log("[余维分岔] " + ("计算 Hopf l1 …" if kind == "l1"
-                                  else f"扫描 {p1}×{p2} …"))
-        self.worker = threading.Thread(target=self._run_codim,
-                                       args=(system, cfg), daemon=True)
-        self.worker.start()
+        # 线程若起不来, 必须把按钮与运行态复原 ——
+        # 否则「计算 l1 / 余维-2 扫描」会永久卡在灰色不可用
+        try:
+            self._log("=" * 60)
+            self._log("[余维分岔] " + ("计算 Hopf l1 …" if kind == "l1"
+                                      else f"扫描 {p1}×{p2} …"))
+            self.worker = threading.Thread(target=self._run_codim,
+                                           args=(system, cfg), daemon=True)
+            self.worker.start()
+        except Exception:
+            btn.configure(state=tk.NORMAL)
+            self._set_running(False)
+            raise
 
     # ------------------------------------------------------------------
     def _run_codim(self, system, cfg):
@@ -5262,14 +5269,18 @@ class App(tk.Tk):
                 elif kind == "codim":
                     _, figs, txt = msg
                     self._set_codim_result(txt)
-                    if figs:
-                        self._append_cx_figs(figs)
-                    self._set_running(False)
-                    for b in ("codim_run_btn", "codim_run2_btn",
-                              "cont_run_btn", "a2_run_btn"):
-                        btn = getattr(self, b, None)
-                        if btn is not None:
-                            btn.configure(state=tk.NORMAL)
+                    # 图件挂载即使出错也必须恢复按钮与运行态,
+                    # 否则「计算 l1 / 余维-2 扫描」按钮永久卡在灰色
+                    try:
+                        if figs:
+                            self._append_cx_figs(figs)
+                    finally:
+                        self._set_running(False)
+                        for b in ("codim_run_btn", "codim_run2_btn",
+                                  "cont_run_btn", "a2_run_btn"):
+                            btn = getattr(self, b, None)
+                            if btn is not None:
+                                btn.configure(state=tk.NORMAL)
                     self._log("[余维分岔] " + (txt.splitlines()[0] if txt else ""))
                 elif kind == "pybtnstate":
                     self._py_btn_probing = False
