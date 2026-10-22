@@ -61,7 +61,7 @@ def parse_params(s):
 
 def main():
     ap = argparse.ArgumentParser(
-        description="DynAnaSys 动力系统分析系统 — 命令行模式")
+        description="PDEDynSys 偏微分方程动力系统 — 命令行模式")
     ap.add_argument("--preset", default="", help="预设系统名称")
     ap.add_argument("--eq-file", default="", help="方程文件(每行一个方程)")
     ap.add_argument("--vars", default="x, y, z", help="变量名, 逗号分隔")

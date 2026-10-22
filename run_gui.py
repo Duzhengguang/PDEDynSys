@@ -49,8 +49,8 @@ from dynanasys.runner import export_trajectory_csv, export_poincare_csv, \
     export_lyapunov_csv
 from dynanasys.engine import CancelToken
 
-APP_TITLE = "DynAnaSys — 动力系统分析系统"
-APP_NAME = "DynAnaSys"          # 正式名称 (Dynamic Analysis System)
+APP_TITLE = "DynAnaSys · PDEDynSys"
+APP_NAME = "PDEDynSys"             # 本版产品线名 (DynAnaSys 系列 · 偏微分方程动力系统)
 # 版本号单一来源: 直接取包内 __version__, 避免两处各改一次而不同步
 from dynanasys import __version__ as APP_VERSION
 
@@ -1457,7 +1457,7 @@ class App(tk.Tk):
 
         # ---------------- A1 · FDE 严格延续 ----------------
         a1 = ttk.LabelFrame(f, text="A1 · FDE 严格延续（α 分岔预测–校正延续）"
-                                    "（分数阶版本 · 已实现）")
+                                    "（分数阶微分方程 · 已实现）")
         a1.pack(fill=tk.X, pady=(0, 6))
         ttk.Label(
             a1,
@@ -6426,6 +6426,7 @@ class App(tk.Tk):
             if v is not None:
                 toggles[t] = bool(v.get())
         return {
+            # "app" 是 .dses 会话文件的格式标记(勿改: 改了就读不了旧会话文件)
             "app": "DynAnaSys", "format": "dses/1",
             "version": _appver,
             "variables": self.var_var.get().strip(),
@@ -6863,7 +6864,7 @@ class App(tk.Tk):
 
     def _show_builtin_help(self):
         text = (
-            f"{APP_NAME} — 动力系统分析系统 — 使用帮助\n"
+            f"{APP_NAME} — 偏微分方程动力系统 — 使用帮助\n"
             + "=" * 52 + "\n\n"
             "1. 定义系统\n"
             "  · 「系统定义」页每行输入一个方程, 形如 dx/dt = a*y*z\n"
@@ -6907,7 +6908,7 @@ class App(tk.Tk):
         messagebox.showinfo(
             "关于",
             f"{APP_NAME}  v{APP_VERSION}\n"
-            "Dynamic Analysis System — 动力学分析系统\n\n"
+            "偏微分方程动力系统 (PDE) — DynAnaSys 系列\n\n"
             "面向动力系统研究的图形化分析工具\n"
             "支持整数阶 2-6 维系统的 时序/相图/庞加莱截面/\n"
             "分岔图/Lyapunov 指数谱分析\n"
@@ -6948,7 +6949,7 @@ class App(tk.Tk):
 
 
 def self_test(log_path=None):
-    """冻结环境自检——不弹窗, 供 dist/DynAnaSys/DynAnaSys.exe --selftest 调用
+    """冻结环境自检——不弹窗, 供 dist/PDEDynSys/PDEDynSys.exe --selftest 调用
 
     检查项: 解释与依赖版本 / Numba JIT(含 parallel) 能否真正编译运行 /
             各 matplotlib 后端 / 解析+积分+庞加莱+分岔+Lyapunov 全链路 /
@@ -6995,7 +6996,7 @@ def self_test(log_path=None):
         return True
 
     emit("=" * 68)
-    emit("DynAnaSys 自检 (selftest)")
+    emit("PDEDynSys 自检 (selftest)")
     emit("=" * 68)
 
     # ---------- 1. 运行环境 ----------

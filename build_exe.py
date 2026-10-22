@@ -5,11 +5,11 @@
     python build_exe.py            # 控制台版(运行时会带一个黑框, 便于看报错)
     python build_exe.py windowed   # 无控制台窗口的纯净 GUI 版(双击即用)
 
-产物: dist/DynAnaSys/ 目录, 连同依赖整体拷贝即可在任意 Windows 机器运行,
-      无需安装 Python; 双击 DynAnaSys.exe 启动。
+产物: dist/PDEDynSys/ 目录, 连同依赖整体拷贝即可在任意 Windows 机器运行,
+      无需安装 Python; 双击 PDEDynSys.exe 启动。
 
 打包后请务必验证一次:
-    dist\\DynAnaSys\\DynAnaSys.exe --selftest
+    dist\\PDEDynSys\\PDEDynSys.exe --selftest
 它会检查依赖版本 / matplotlib 各后端 / Numba JIT 能否真正编译 /
 方程解析 / 积分 / 分岔 / Lyapunov 谱 / PNG+SVG 出图 / 四维投影,
 全部 [OK] 且退出码为 0 才算打包成功; 日志写入同目录 selftest.log。
@@ -24,7 +24,7 @@ WINDOWED = "win" in sys.argv or "windowed" in sys.argv
 
 cmd = [
     "run_gui.py",
-    "--name", "DynAnaSys",
+    "--name", "PDEDynSys",
     "--onedir",
     "--noconfirm",
     "--log-level", "INFO",

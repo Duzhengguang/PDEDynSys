@@ -554,7 +554,7 @@ Preset(
         t_end=100.0,
         scan_param="rho", scan_range=(0.0, 250.0),
         pc_var="z", pc_val=27.0, pc_rec="x",
-        note="分数阶版本专用：方程为经典 Lorenz，载入后在『建模』页把微分阶数 alpha "
+        note="分数阶微分方程动力系统（FDEDynSys）专用：方程为经典 Lorenz，载入后在『建模』页把微分阶数 alpha "
              "设为 0.9–1.0（alpha=1 退化为整数阶）。分数阶会显著改变吸引子几何与 "
              "Lyapunov 谱；alpha 越小混沌越易被抑制。",
         tags=["分数阶", "混沌", "三维"],
