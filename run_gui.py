@@ -423,8 +423,29 @@ class App(tk.Tk):
         # (原为页首独占一行、右对齐; 现与「时序图显示」同处一行, 见下方主体两栏)
 
         # ---------- 分析项目: 左列快速项 / 右列慢速项 ----------
-        box = ttk.LabelFrame(f, text="分析项目")
-        box.pack(fill=tk.X)
+        # 外层 brow: 左=分析项目框(内含「时序图显示」), 右=本页 运行/停止 按钮
+        brow = ttk.Frame(f)
+        brow.pack(fill=tk.X)
+        box = ttk.LabelFrame(brow, text="分析项目")
+        box.pack(side=tk.LEFT)
+
+        # 本页 运行/停止: 停止在左、开始在右, 位于「分析项目」框右侧
+        btncol = ttk.Frame(brow)
+        btncol.pack(side=tk.LEFT, anchor=tk.N, padx=(10, 0))
+        self.ana_stop_btn = tk.Button(
+            btncol, text="停止分析", command=self.on_stop,
+            bg="#9aa0a6", fg="white",
+            font=("Microsoft YaHei", 11, "bold"),
+            padx=10, pady=5, relief=tk.RAISED, cursor="hand2",
+            state=tk.DISABLED, disabledforeground="white")
+        self.ana_stop_btn.pack(side=tk.LEFT, padx=(0, 6))
+        self.ana_run_btn = tk.Button(
+            btncol, text="开始分析", command=self.on_analysis_run,
+            bg=self.RUN_BG, fg="white",
+            font=("Microsoft YaHei", 11, "bold"),
+            padx=14, pady=5, relief=tk.RAISED, cursor="hand2",
+            disabledforeground="white")
+        self.ana_run_btn.pack(side=tk.LEFT)
         self.do_time = tk.BooleanVar(value=True)
         self.do_phase2d = tk.BooleanVar(value=True)
         self.do_phase3d = tk.BooleanVar(value=True)
@@ -445,6 +466,52 @@ class App(tk.Tk):
             ttk.Checkbutton(box, text=slow[r][0],
                             variable=slow[r][1]).grid(row=r + 1, column=1,
                                                       sticky=tk.W)
+        # ---------- 时序图显示参数 (内嵌「分析项目」框内右侧, 对齐 dyns50) ----------
+        # 只画时间区间 / 上下留白 —— 二者都是时序图专属显示参数,
+        # 而时序图开关就在本框, 放一起才符合直觉。
+        # 结束时间默认跟随「系统定义」页的积分时长 T; 用户一旦手动改过
+        # 右端, 就不再被 T 的后续改动覆盖。
+        self.plot_t0_var = tk.StringVar(value="")
+        self.plot_t1_var = tk.StringVar(value=self.t_end_var.get())
+        self._plot_t1_manual = False
+        self._t1_syncing = False          # 程序化回填标记, 防止被当成用户编辑
+        self.ts_ypad_var = tk.StringVar(value="0")
+        tsb = ttk.LabelFrame(box, text="时序图显示", padding=4)
+        tsb.grid(row=0, column=2, rowspan=4, sticky=tk.NW, padx=(18, 0))
+        _r = ttk.Frame(tsb)
+        _r.pack(fill=tk.X)
+        ttk.Label(_r, text="只画时间区间:").pack(side=tk.LEFT)
+        ttk.Entry(_r, textvariable=self.plot_t0_var, width=6).pack(
+            side=tk.LEFT, padx=(4, 2))
+        ttk.Label(_r, text="~").pack(side=tk.LEFT)
+        ttk.Entry(_r, textvariable=self.plot_t1_var, width=6).pack(
+            side=tk.LEFT, padx=(2, 0))
+        _r2 = ttk.Frame(tsb)
+        _r2.pack(fill=tk.X, pady=(4, 0))
+        ttk.Label(_r2, text="上下留白:").pack(side=tk.LEFT)
+        ttk.Entry(_r2, textvariable=self.ts_ypad_var, width=6).pack(
+            side=tk.LEFT, padx=(4, 0))
+        ttk.Label(_r2, text="(×振幅, 0=现行; 负=裁切)",
+                  foreground="#888").pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Label(tsb, text="右端默认跟随「系统定义」页的积分时长",
+                  foreground="#888", wraplength=170,
+                  justify=tk.LEFT).pack(anchor=tk.W, pady=(4, 0))
+
+        def _t1_edited(*_a):
+            if not self._t1_syncing:
+                self._plot_t1_manual = True
+
+        def _t_changed(*_a):
+            if not self._plot_t1_manual:
+                self._t1_syncing = True
+                try:
+                    self.plot_t1_var.set(self.t_end_var.get().strip())
+                finally:
+                    self._t1_syncing = False
+
+        self.plot_t1_var.trace_add("write", _t1_edited)
+        self.t_end_var.trace_add("write", _t_changed)
+
         # ---------- 自动保存图片 (移入分析项目, 默认关闭) ----------
         self.save_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(box, text="运行后自动保存图片（PNG + SVG，存到下方「输出」目录）",
@@ -488,65 +555,8 @@ class App(tk.Tk):
         rightcol = ttk.Frame(body)
         rightcol.pack(side=tk.LEFT, fill=tk.Y, anchor=tk.N, padx=(12, 0))
 
-        # ---------- 时序图显示 (由「系统定义」页迁入) + 本页 运行/停止 ----------
-        # 两个按钮原在页首独占一行(右对齐), 现下移到「时序图显示」框右侧,
-        # 与它们所驱动的本页分析项目处在同一视线上。
-        tsrow = ttk.Frame(leftcol)
-        tsrow.pack(fill=tk.X)
-        tsf = ttk.LabelFrame(tsrow, text="时序图显示")
-        tsf.pack(side=tk.LEFT, anchor=tk.N)
-        tt = ttk.Frame(tsf)
-        tt.pack(fill=tk.X, pady=2)
-        ttk.Label(tt, text="只画时间区间:").pack(side=tk.LEFT)
-        self.plot_t0_var = tk.StringVar(value="")
-        ttk.Entry(tt, textvariable=self.plot_t0_var, width=8).pack(
-            side=tk.LEFT, padx=4)
-        ttk.Label(tt, text="~").pack(side=tk.LEFT)
-        self.plot_t1_var = tk.StringVar(value=self.t_end_var.get())
-        self._plot_t1_manual = False
-        self._t1_syncing = False          # 程序化回填标记, 防止被当成用户编辑
-        ttk.Entry(tt, textvariable=self.plot_t1_var, width=8).pack(
-            side=tk.LEFT, padx=4)
-        yf = ttk.Frame(tsf)
-        yf.pack(fill=tk.X, pady=(2, 0))
-        ttk.Label(yf, text="时序图上下留白:").pack(side=tk.LEFT)
-        self.ts_ypad_var = tk.StringVar(value="0")
-        ttk.Entry(yf, textvariable=self.ts_ypad_var, width=8).pack(
-            side=tk.LEFT, padx=4)
-        ttk.Label(yf, text="(×振幅, 默认0=现行; 负=裁切)").pack(side=tk.LEFT)
-
-        def _t1_edited(*_a):
-            if not self._t1_syncing:
-                self._plot_t1_manual = True
-
-        def _t_changed(*_a):
-            if not self._plot_t1_manual:
-                self._t1_syncing = True
-                try:
-                    self.plot_t1_var.set(self.t_end_var.get().strip())
-                finally:
-                    self._t1_syncing = False
-
-        self.plot_t1_var.trace_add("write", _t1_edited)
-        self.t_end_var.trace_add("write", _t_changed)
-
-        # 本页 运行/停止: 停止在左、开始在右(与页首原布局次序一致)
-        tsbtn = ttk.Frame(tsrow)
-        tsbtn.pack(side=tk.LEFT, anchor=tk.N, padx=(10, 0))
-        self.ana_stop_btn = tk.Button(
-            tsbtn, text="停止分析", command=self.on_stop,
-            bg="#9aa0a6", fg="white",
-            font=("Microsoft YaHei", 11, "bold"),
-            padx=10, pady=5, relief=tk.RAISED, cursor="hand2",
-            state=tk.DISABLED, disabledforeground="white")
-        self.ana_stop_btn.pack(side=tk.LEFT, padx=(0, 6))
-        self.ana_run_btn = tk.Button(
-            tsbtn, text="开始分析", command=self.on_analysis_run,
-            bg=self.RUN_BG, fg="white",
-            font=("Microsoft YaHei", 11, "bold"),
-            padx=14, pady=5, relief=tk.RAISED, cursor="hand2",
-            disabledforeground="white")
-        self.ana_run_btn.pack(side=tk.LEFT)
+        # ---------- 时序图显示 + 本页 运行/停止 已迁至上方 brow
+        # (时序图显示内嵌「分析项目」框右侧 tsb; 运行/停止按钮在 btncol)
 
         # ---------- 庞加莱 (左栏, 原位) ----------
         pf = ttk.LabelFrame(leftcol, text="庞加莱截面")
