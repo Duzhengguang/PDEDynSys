@@ -26,6 +26,7 @@ import io
 import contextlib
 import importlib
 import traceback
+import ast
 
 import numpy as np
 
@@ -292,6 +293,36 @@ def _take_new_figures(before):
     return out
 
 
+def _split_last_expr(code):
+    """REPL 式回显(试点功能)的前置切分。
+
+    若整段代码的**顶层**最后一条语句是「表达式」(非赋值/import/def/class/
+    if/for/while/with/try 等), 返回 (前导代码 ast.Module|None, 末条表达式
+    ast.Expression); 否则返回 None, 调用方按普通 exec 处理。
+
+    - 空代码或纯注释 -> None。
+    - 多行表达式/续行由 ast 自然解析为单条 Expr, 无需特殊处理。
+    - 语法不完整(用户正写到一半) -> None, 交回普通 exec 让它照常报 SyntaxError。
+    """
+    try:
+        tree = ast.parse(code, "<通用计算>", "exec")
+    except SyntaxError:
+        return None
+    body = getattr(tree, "body", None)
+    if not body:
+        return None
+    last = body[-1]
+    if not isinstance(last, ast.Expr):
+        return None
+    pre = body[:-1]
+    pre_mod = ast.Module(body=pre, type_ignores=[]) if pre else None
+    if pre_mod is not None:
+        ast.fix_missing_locations(pre_mod)
+    expr_ast = ast.Expression(last.value)
+    ast.fix_missing_locations(expr_ast)
+    return (pre_mod, expr_ast)
+
+
 def run_code(session, code, ns=None):
     """执行一段代码, 返回结果 dict。
 
@@ -332,8 +363,22 @@ def run_code(session, code, ns=None):
         # 免得后台线程永久阻塞在 input 上。
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             with _redirect_stdin():
-                compiled = compile(code, "<通用计算>", "exec")
-                exec(compiled, namespace)
+                # —— REPL 式回显(试点功能) ——
+                # 若整段代码的顶层最后一条语句是「表达式」(非赋值/import/
+                # def 等), 则把它单独 eval 并把结果打印出来(仿 IDLE/CPython
+                # REPL: 表达式值非 None 才回显, 故 print(...)/plt.show() 不会
+                # 刷垃圾)。其余语句照常 exec, 命名空间共用, 变量跨运行可见。
+                _split = _split_last_expr(code)
+                if _split is not None:
+                    _pre_mod, _expr_ast = _split
+                    if _pre_mod is not None:
+                        exec(compile(_pre_mod, "<通用计算>", "exec"), namespace)
+                    _val = eval(compile(_expr_ast, "<通用计算>", "eval"), namespace)
+                    if _val is not None:
+                        print(repr(_val))
+                else:
+                    exec(compile(code, "<通用计算>", "exec"), namespace)
+
     except SystemExit as exc:                      # 用户写了 exit()/quit()
         result["interrupted"] = True
         if exc.code not in (None, 0):
