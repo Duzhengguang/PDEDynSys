@@ -6943,7 +6943,8 @@ class App(tk.Tk):
             "时序/相图(MC 系综)/随机庞加莱/随机分岔/\n"
             "对数 Lyapunov 指数\n\n"
             f"Python {sys.version.split()[0]}   {accel}\n"
-            "© 2026 动力系统课题组 杜争光")
+"© 2026 陇南师范学院 杜争光\n"
+            "人工智能辅助：WorkBuddy")
 
     def _show_text_dialog(self, title, text, width=92, height=26):
         """只读文本对话框(带复制按钮), 供计算类菜单项展示结果"""
