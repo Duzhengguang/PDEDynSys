@@ -1,6 +1,7 @@
 # PDEDynSys —— 偏微分方程动力系统（DynAnaSys 系列）
 
 > 系列品牌 **DynAnaSys**（Dynamic Analysis System）；本版产品线 **PDEDynSys**（偏微分方程动力系统）；包名 `dynanasys` 保持不变；论文引用写法：**PDEDynSys**（DynAnaSys-PDEDynSys，v4.21.0）
+> 人工智能辅助：WorkBuddy
 
 输入任意常微分方程组，一键产出时序图、相图、庞加莱截面、分岔图、Lyapunov 指数谱与平衡点分析。由原 Sprott-B 专用脚本（`phase_portrait_py1.py`、`poincare_py.py`、`sprott_b_bifurcation.py`、`lyapunov.py`）泛化重构而成。
 
