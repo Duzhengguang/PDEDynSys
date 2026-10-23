@@ -4,7 +4,7 @@ PDEDynSys —— 偏微分方程动力系统（DynAnaSys 系列）  v4.21.0
 人工智能辅助：WorkBuddy
 
 【启动】
-双击 DynAnaSys.exe 即可。首次启动需要几秒加载(Numba JIT 预热)。
+双击 PDEDynSys.exe 即可。首次启动需要几秒加载(Numba JIT 预热)。
 本机不需要安装 Python / MATLAB, 整个文件夹拷到别的 Windows 电脑上同样能跑。
 
 源码运行: python run_gui.py
@@ -301,7 +301,7 @@ output/       「保存所有图片」的默认输出位置, 可随时清空
 【自检】(判断免安装版在你机器上是否完整可用)
 ------------------------------------------------------------------
 命令行执行:
-    DynAnaSys.exe --selftest
+    PDEDynSys.exe --selftest
 会依次检查 Python 运行环境、依赖版本、matplotlib 各后端、Numba JIT 能否
 真正编译运行、模型库与方程解析、**平衡点求解完备性**、积分、分岔、
 Lyapunov 谱与 Kaplan-Yorke 维数、分数阶内核 PECE 标定、分数阶系统全链路、

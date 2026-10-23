@@ -465,5 +465,5 @@ dynsys12/
 - 分数阶首次试跑：阶数取 0.95~0.99（记忆效应尚可承受），步长 0.02 量级、时长 100 上下即可看出拓扑，再逐步收紧；
 - 扩展分析里最贵的是吸引子盆与双参数扫描（按网格逐点积分），先用小网格（60×60、20×20）预览再加大；
   分数阶下这两个更慢（PECE 是 O(n²)）；随机系统的双参数扫描是逐点串行推进（随机积分无法向量化），更要先用小网格预览；
-- 自检：`python run_gui.py --selftest`（源码）或 `DynAnaSys.exe --selftest`（打包后），18 项（含 3 项分数阶 + 2 项随机检查项），日志写入 `selftest.log`；
+- 自检：`python run_gui.py --selftest`（源码）或 `PDEDynSys.exe --selftest`（打包后），18 项（含 3 项分数阶 + 2 项随机检查项），日志写入 `selftest.log`；
 - 专项标定：`python verify_slice.py`（轨迹切片与坐标轴，11 项）、`python verify_predator_prey.py --stage 3`（随机捕食系统论文复现）。
