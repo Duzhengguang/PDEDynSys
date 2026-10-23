@@ -98,6 +98,15 @@ def run_suite(script: str, *args, timeout: int = 900,
             if alt.exists():
                 script_path = alt
                 break
+        else:
+            # 该套件是 D:/DZG 顶层的**跨八版汇总脚本**, 不随单个仓库发布。
+            # 单仓库 CI (GitHub Actions) 检出后必然缺失 —— 此时跳过而非失败,
+            # 否则本地全绿而 CI 全红, 质量门禁形同虚设。
+            # 本机全量回归仍走: python D:/DZG/run_regression.py (八版并列, 脚本齐全)
+            pytest.skip(
+                f"{script} 不在本仓库内 (D:/DZG 顶层跨版汇总脚本); "
+                f"本机全量回归请运行 python D:/DZG/run_regression.py"
+            )
     cmd = [PYTHON, str(script_path), *[str(a) for a in args]]
     return subprocess.run(
         cmd, capture_output=True, text=True, timeout=timeout,

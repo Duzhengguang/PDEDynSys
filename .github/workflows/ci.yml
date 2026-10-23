@@ -39,6 +39,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install numpy scipy sympy matplotlib pytest
 
+      - name: 静态编译检查
+        run: python -m compileall -q dynanasys tests run_gui.py
+
       - name: 引擎冒烟 (秒级)
         run: pytest tests/ -m smoke -v
 
@@ -64,6 +67,8 @@ jobs:
           python -m pip install numpy scipy sympy matplotlib pytest
 
       - name: 全部测试用例
+        env:
+          PYTHONIOENCODING: utf-8
         run: pytest tests/ -v --tb=short
 
       - name: 上传失败产物
