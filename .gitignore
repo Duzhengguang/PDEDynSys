@@ -63,3 +63,7 @@ env/
 !*.txt
 !*.json
 !.gitignore
+
+# ---- 文档截图（用户手册 / 帮助页引用）必须入库 ----
+!dynanasys/screenshots/
+!dynanasys/screenshots/*.png
