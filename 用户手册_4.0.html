@@ -70,6 +70,20 @@ li { margin: .25em 0; }
 新增 DDE 特征根与时滞分岔、PDE 线法离散与平衡点延拓。<br />
 <strong>建议</strong>：不确定该用哪版就用这一版。</p>
 </blockquote>
+<!-- DynAnaSys 系列概述（自动插入） -->
+<section id="series-overview">
+  <h2>DynAnaSys 系列概述</h2>
+  <p>DynAnaSys（动力学分析系统，Dynamic Analysis System）是由陇南师范学院副教授杜争光设计、基于 Python 科学计算栈（NumPy / SciPy / Matplotlib + Tkinter）开发的微分方程动力学分析与可视化系列软件，由人工智能 WorkBuddy 辅助完成。</p>
+  <p>系列包含四条产品线，按方程类型区分、能力逐版累积：</p>
+  <ul>
+    <li><strong>ODEDynSys</strong>（常微分方程动力系统，原名 DynAnaSys 1.0）：基础版本，支持 2–8 维整数阶系统，其余版本均在此基础上扩展；</li>
+    <li><strong>FDEDynSys</strong>（分数阶微分方程动力系统，原名 DynAnaSys 2.0）：在 ODEDynSys 基础上增加分数阶支持；</li>
+    <li><strong>SDEDynSys</strong>（随机微分方程动力系统，原名 DynAnaSys 3.0）：进一步增加随机微分方程支持；</li>
+    <li><strong>PDEDynSys</strong>（偏微分方程动力系统，原名 DynAnaSys 4.0）：再增加偏微分与时滞微分方程支持。</li>
+  </ul>
+  <p>演化关系可概括为：<strong>ODEDynSys + FDE → FDEDynSys；FDEDynSys + SDE → SDEDynSys；SDEDynSys + PDE → PDEDynSys。</strong></p>
+  <p>此外，每条产品线另有一个重构面板版（仓库名带 <code>-panel</code> 后缀，如 <code>ODEDynSys-panel</code>），其功能与对应官方版完全一致，仅界面组织方式不同，二者各自独立演进。</p>
+</section>
 <hr />
 <h2 id="_1">目录</h2>
 <ol>
