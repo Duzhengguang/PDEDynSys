@@ -201,6 +201,18 @@ python run_gui.py
 <h3 id="23">2.3 分析结果列表</h3>
 <p>所有产出的图都进入右侧 <strong>「分析结果」</strong> 列表。点列表项可查看大图；<strong>同名图会自动替换</strong>而非重复累积。</p>
 <hr />
+<h3 id="24">2.4 多初值（多平衡点邻域）同图对比出图</h3>
+<p>「系统定义」页的<strong>初值</strong>框支持<strong>每行写一组初值</strong>；写多组时，时序图、相平面图、三维相图、分岔图等都会把各组曲线画在同一张图上，便于对比共存吸引子或多平衡点邻域的动力学差异。每组初值可在「绘图设置」页的<strong>图形设置（逐初值点）</strong>里单独设置颜色、线型、粗细（行数随初值组数自动增减）；分岔图还可在「初值模式」勾选「多初值」，让每行初值各扫一遍全参数区间后叠加成一张图（点型 2 / 颜色 2 / 大小 2 仅作用于第 2 组）。</p>
+<p>下面以一组 Sprott-B 系统（两组初值 P(0.99,0.99,0) 与 Q(−0.99,−0.99,0)）为例，展示四类图的多初值同图效果：</p>
+<img class="shot" src="dynanasys/screenshots/multi_ts_x.png" alt="时序图 x(t)（两组初值同图）">
+<p class="cap">▲ 时序图 x(t)：两组初值分别用红实线（P）与蓝点划线（Q）同图对比，t∈[0,200]。</p>
+<img class="shot" src="dynanasys/screenshots/multi_phase_xy.png" alt="相平面图 x–y（两组初值同图）">
+<p class="cap">▲ 相平面图 x–y：两组初值分别落入左右两个共存吸引子。</p>
+<img class="shot" src="dynanasys/screenshots/multi_phase_xyz.png" alt="三维相图 x–y–z（两组初值同图）">
+<p class="cap">▲ 三维相图 x–y–z：共存吸引子的空间结构。</p>
+<img class="shot" src="dynanasys/screenshots/multi_bif_a.png" alt="分岔图（x vs 参数 a，两组初值叠加）">
+<p class="cap">▲ 分岔图（x vs a）：黑色为 P、蓝色为 Q 两组初值各自扫描同一参数区间的结果，叠加后可见共存分支与对称性。</p>
+
 <h2 id="3">3. 方程写法</h2>
 <h3 id="31">3.1 基本格式</h3>
 <p>每行一个方程，左端支持三种记号：</p>
