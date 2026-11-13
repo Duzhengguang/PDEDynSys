@@ -228,11 +228,28 @@ def _append_cjk_fallback(rcparams):
 LEGEND_POS = {
     "框内顶部": "upper center",
     "框外顶部": "upper center bbox",
+    "左上角": "upper left",
     "右上角": "upper right",
     "右下角": "lower right",
     "左下角": "lower left",
     "框外右侧": "center left bbox",
     "不显示": None,
+}
+
+# 图例边框样式(图例边框选项 新增): 中文标签 -> (框线型, 框线宽)
+#   "无" = **不画图例框**(连底板也没有) —— 这是默认, 也是解决"十字坐标轴
+#   带箭头时图例把轴遮住"的关键: 没有不透明白底, 轴线与刻度不被盖住。
+#   其余各项 = 画框, 并指定框线的线型与粗细。
+#   ⚠️ 历史行为: matplotlib 的 legend 默认 frameon=True, 且不透明底板会
+#   压住坐标轴 —— 旧版 top_legend 的 frameon=False 参数没有真正写进
+#   leg_kw, 所以图例一直带着默认的浅灰框。这里改为由样式显式控制。
+LEGEND_FRAMES = {
+    "无": None,
+    "细线": ("-", 0.5),
+    "中等": ("-", 1.2),
+    "粗线": ("-", 2.0),
+    "虚线": ("--", 1.0),
+    "点划线": ("-.", 1.0),
 }
 
 # 线型方案
@@ -356,18 +373,28 @@ class AxisStyle:
 
 
 class SeriesStyle:
-    """某一个初值点对应曲线的设置(颜色/线型/粗细)"""
+    """某一个初值点对应曲线的设置(颜色/线型/粗细/标记)"""
 
     def __init__(self, color=None, linestyle=None, linewidth=None,
-                 marker=None):
+                 marker=None, markersize=None, markevery=None,
+                 legend_label=""):
         self.color = color                 # None = 跟随配色方案
         self.linestyle = linestyle         # None = 跟随线型方案
         self.linewidth = linewidth         # None = 跟随全局线宽
         self.marker = marker               # None/"" = 不画标记
+        # 标记大小与间隔(留空 = 跟随全局 marker_size / 每点都画)
+        # 灰度印刷时靠标记形状区分曲线, 间隔太大则标记稀疏到看不出形状,
+        # 太小则糊成一片, 故单独开放这两个量。
+        self.markersize = markersize
+        self.markevery = markevery
+        # 初值点图例字母(「图形设置」页逐初值点): 空串 = 默认标签; 非空 = 覆盖
+        self.legend_label = legend_label
 
     def to_dict(self):
         return {"color": self.color, "linestyle": self.linestyle,
-                "linewidth": self.linewidth, "marker": self.marker}
+                "linewidth": self.linewidth, "marker": self.marker,
+                "markersize": self.markersize, "markevery": self.markevery,
+                "legend_label": self.legend_label}
 
     def copy(self):
         return SeriesStyle(**self.to_dict())
@@ -375,7 +402,10 @@ class SeriesStyle:
     @property
     def is_default(self):
         return (self.color is None and self.linestyle is None
-                and self.linewidth is None and not self.marker)
+                and self.linewidth is None and not self.marker
+                and self.markersize is None and self.markevery is None)
+
+
 
 
 # 散点图点型(庞加莱截面/映射、分岔图): 中文标签 -> (matplotlib 标记, 是否实心)
@@ -406,6 +436,36 @@ SCATTER_MARKERS = {
     "竖线": ("|", True),
     "横线": ("_", True),
 }
+
+# 折线上的标记形状(「特殊设置」页): 中文标签 -> matplotlib 标记符号
+# 与 SCATTER_MARKERS 的区别: 这里是**折线**上的标记, 只需符号本身,
+# 不涉及填充/空心(折线上画空心圈会显得断开, 一律实心)。
+# 灰度印刷时靠形状区分曲线, 故提供形状差异明显的这一组。
+#
+# ⚠️「无」用字符串 "None" 而非 Python 的 None: matplotlib 里 marker=None
+# 表示"用 rcParams 默认值"(全局「曲线标记点」开着就仍会画点), 而字符串
+# "None" 才是**显式关闭**标记。二者语义不同, 不可混用。
+NO_MARKER = "None"
+
+LINE_MARKERS = {
+    "无": NO_MARKER,
+    "圆圈": "o",
+    "方块": "s",
+    "上三角": "^",
+    "下三角": "v",
+    "左三角": "<",
+    "右三角": ">",
+    "菱形": "D",
+    "五边形": "p",
+    "六边形": "h",
+    "加号": "+",
+    "叉号": "x",
+    "星号": "*",
+    "竖线": "|",
+    "横线": "_",
+}
+
+
 
 
 def _opt_float(v):
@@ -454,6 +514,7 @@ class PlotStyle:
         ("line_width", "曲线线宽"),
         ("line_styles", "线型方案"),
         ("legend_pos", "图例位置"),
+        ("legend_frame", "图例边框"),
         ("legend_size", "图例字号"),
         ("axes_linewidth", "坐标轴线宽"),
         ("show_grid", "显示网格"),
@@ -466,6 +527,9 @@ class PlotStyle:
         ("pc_marker", "庞加莱点型"),
         ("pc_color", "庞加莱颜色"),
         ("pc_size", "庞加莱点大小"),
+        ("pc_marker2", "庞加莱点型2(初值点2)"),
+        ("pc_color2", "庞加莱颜色2(初值点2)"),
+        ("pc_size2", "庞加莱点大小2(初值点2)"),
         ("bf_marker", "分岔点型"),
         ("bf_color", "分岔颜色"),
         ("bf_size", "分岔点大小"),
@@ -486,6 +550,9 @@ class PlotStyle:
         self.line_width = float(kw.get("line_width", 1.0))
         self.line_styles = kw.get("line_styles", "实线/点画线/虚线")
         self.legend_pos = kw.get("legend_pos", "框内顶部")
+        # 图例边框样式; 默认"无"= 不画框(也不画底板),
+        # 避免十字坐标轴带箭头时图例把轴线与刻度遮住。
+        self.legend_frame = kw.get("legend_frame", "无")
         self.legend_size = float(kw.get("legend_size", 11))
         self.axes_linewidth = float(kw.get("axes_linewidth", 1.4))
         self.show_grid = bool(kw.get("show_grid", False))
@@ -503,6 +570,12 @@ class PlotStyle:
         self.pc_marker = str(kw.get("pc_marker", "点"))
         self.pc_color = kw.get("pc_color", "黑")
         self.pc_size = _opt_float(kw.get("pc_size"))
+        # ---- 庞加莱·初值点2 的点型/颜色/大小 (v1.6.x 新增) ----
+        # 仅多初值(初值框 >=2 行)时作用于第 2 组曲线, 且只覆盖手动填写的项;
+        # 三项都留空 = 沿用初值点1 的样式与配色循环, 默认状态出图与旧版逐点一致。
+        self.pc_marker2 = str(kw.get("pc_marker2", "") or "")
+        self.pc_color2 = str(kw.get("pc_color2", "") or "")
+        self.pc_size2 = _opt_float(kw.get("pc_size2"))
         self.bf_marker = str(kw.get("bf_marker", "圆圈"))
         self.bf_color = kw.get("bf_color", "黑")
         self.bf_size = _opt_float(kw.get("bf_size"))
@@ -539,6 +612,33 @@ class PlotStyle:
         ]
         while len(self.series_styles) < N_SERIES_SLOTS:
             self.series_styles.append(SeriesStyle())
+
+        # ---- 坐标轴标志线 / 标志点 (v1.22.0 新增, 由「特殊设置」页签驱动) ----
+        # 默认全部关闭(ann_*_enable=False): 不影响任何既有出图, 与 v1.21 逐点一致。
+        #   横轴标志线 = 在 x 轴给定位置画竖线(x=const);
+        #   纵轴标志线 = 在 y 轴给定位置画横线(y=const);
+        #   标志点     = 在给定 (x, y) 处画散点。
+        # 三者各自带独立的「启用」总开关, 互不干扰。texts 非空时用手写文字(手动),
+        # 为空时按坐标值自动标注(自动) —— 自动/手动兼顾。颜色/线型/粗细/点型
+        # 可在「特殊设置」页细调; 颜色解析复用 _scatter_color(非法值回落默认红)。
+        self.ann_x_enable = bool(kw.get("ann_x_enable", False))
+        self.ann_x_lines = list(kw.get("ann_x_lines", []) or [])
+        self.ann_x_texts = list(kw.get("ann_x_texts", []) or [])
+        self.ann_x_ls = str(kw.get("ann_x_ls", "-") or "-")
+        self.ann_x_color = str(kw.get("ann_x_color", "#c0392b") or "#c0392b")
+        self.ann_x_lw = _opt_float(kw.get("ann_x_lw")) or 0.8
+        self.ann_y_enable = bool(kw.get("ann_y_enable", False))
+        self.ann_y_lines = list(kw.get("ann_y_lines", []) or [])
+        self.ann_y_texts = list(kw.get("ann_y_texts", []) or [])
+        self.ann_y_ls = str(kw.get("ann_y_ls", "-") or "-")
+        self.ann_y_color = str(kw.get("ann_y_color", "#c0392b") or "#c0392b")
+        self.ann_y_lw = _opt_float(kw.get("ann_y_lw")) or 0.8
+        self.ann_p_enable = bool(kw.get("ann_p_enable", False))
+        self.ann_p_points = list(kw.get("ann_p_points", []) or [])
+        self.ann_p_texts = list(kw.get("ann_p_texts", []) or [])
+        self.ann_p_marker = str(kw.get("ann_p_marker", "o") or "o")
+        self.ann_p_color = str(kw.get("ann_p_color", "#c0392b") or "#c0392b")
+        self.ann_p_ms = _opt_float(kw.get("ann_p_ms")) or 5.0
 
     # ---- 派生属性 ----
     @property
@@ -676,6 +776,8 @@ class PlotStyle:
             errs.append(f"线型方案 '{self.line_styles}' 不存在")
         if self.legend_pos not in LEGEND_POS:
             errs.append(f"图例位置 '{self.legend_pos}' 不存在")
+        if self.legend_frame not in LEGEND_FRAMES:
+            errs.append(f"图例边框 '{self.legend_frame}' 不存在")
         if not (4 <= self.font_size <= 30):
             errs.append("正文字号应在 4~30 之间")
         if not (0.2 <= self.line_width <= 8):
@@ -953,6 +1055,90 @@ def _apply_3d_axes(ax, lw, ls, color, boxed, st):
         pass
 
 
+def _apply_axis_annotations(ax, st):
+    """坐标轴标志线 / 标志点 (v1.22.0)
+
+    由 PlotStyle.ann_* 驱动的通用标注层, 在所有 2D 图上自动出现, 与分岔图
+    引擎② 的 marks(自动、仅分岔图)相互独立。三类各自带「启用」总开关:
+      横轴标志线 -> 在给定 x 处画竖线; 纵轴标志线 -> 在给定 y 处画横线;
+      标志点     -> 在给定 (x, y) 处画散点。
+    texts 非空时用手写文字(手动), 为空时按坐标值自动标注(自动); 二者兼顾。
+    仅当对应 enable 为真且列表非空时绘制; 颜色解析复用 _scatter_color。
+    """
+    def _col(c, fallback):
+        c = c or fallback
+        try:
+            return _scatter_color(c, fallback)
+        except Exception:
+            return fallback
+
+    def _limits():
+        try:
+            return float(ax.get_ylim()[1]), float(ax.get_xlim()[1])
+        except Exception:
+            return 0.0, 0.0
+
+    ytop, xright = _limits()
+
+    # ---- 横轴标志线 (竖线 x = const) ----
+    if getattr(st, "ann_x_enable", False):
+        ls = getattr(st, "ann_x_ls", "-") or "-"
+        col = _col(getattr(st, "ann_x_color", None), "#c0392b")
+        lw = getattr(st, "ann_x_lw", None) or 0.8
+        lines = getattr(st, "ann_x_lines", []) or []
+        texts = getattr(st, "ann_x_texts", []) or []
+        for i, x in enumerate(lines):
+            try:
+                xv = float(x)
+            except (TypeError, ValueError):
+                continue
+            ax.axvline(xv, color=col, alpha=0.6, lw=lw, ls=ls, zorder=5)
+            txt = texts[i] if i < len(texts) else ("x=%.3g" % xv)
+            if txt:
+                ax.text(xv, ytop, txt, rotation=90, fontsize=7, color=col,
+                        va="top", ha="right", alpha=0.9, zorder=6)
+
+    # ---- 纵轴标志线 (横线 y = const) ----
+    if getattr(st, "ann_y_enable", False):
+        ls = getattr(st, "ann_y_ls", "-") or "-"
+        col = _col(getattr(st, "ann_y_color", None), "#c0392b")
+        lw = getattr(st, "ann_y_lw", None) or 0.8
+        lines = getattr(st, "ann_y_lines", []) or []
+        texts = getattr(st, "ann_y_texts", []) or []
+        for i, y in enumerate(lines):
+            try:
+                yv = float(y)
+            except (TypeError, ValueError):
+                continue
+            ax.axhline(yv, color=col, alpha=0.6, lw=lw, ls=ls, zorder=5)
+            txt = texts[i] if i < len(texts) else ("y=%.3g" % yv)
+            if txt:
+                ax.text(xright, yv, txt, fontsize=7, color=col,
+                        va="bottom", ha="right", alpha=0.9, zorder=6)
+
+    # ---- 标志点 (x, y) ----
+    if getattr(st, "ann_p_enable", False):
+        col = _col(getattr(st, "ann_p_color", None), "#c0392b")
+        mk = getattr(st, "ann_p_marker", "o") or "o"
+        ms = getattr(st, "ann_p_ms", None) or 5.0
+        pts = getattr(st, "ann_p_points", []) or []
+        texts = getattr(st, "ann_p_texts", []) or []
+        for i, p in enumerate(pts):
+            try:
+                if len(p) >= 2:
+                    xp, yp = float(p[0]), float(p[1])
+                else:
+                    continue
+            except (TypeError, ValueError, IndexError):
+                continue
+            ax.plot([xp], [yp], marker=mk, ms=ms, ls="none", color=col,
+                    alpha=0.85, zorder=7)
+            txt = texts[i] if i < len(texts) else ("(%.3g, %.3g)" % (xp, yp))
+            if txt:
+                ax.text(xp, yp, txt, fontsize=7, color=col,
+                        va="bottom", ha="left", alpha=0.9, zorder=8)
+
+
 def style_axes(ax, boxed=None, labelsize=None, lw=None, style=None,
                fig_kind=None):
     """加粗边框 + 刻度朝外(对应 Maple axes=boxed, thickness=2)
@@ -1023,6 +1209,11 @@ def style_axes(ax, boxed=None, labelsize=None, lw=None, style=None,
     if ax.name == "3d":
         _apply_3d_axes(ax, use_lw, use_ls, use_color,
                         frame == "boxed", st)
+
+    # v1.22.0: 坐标轴标志线/标志点(由「特殊设置」页签驱动), 仅 2D 轴生效;
+    # 3D 相图没有"两个坐标轴"的语义, 跳过, 与分岔图引擎② marks 互不干扰。
+    if ax.name != "3d":
+        _apply_axis_annotations(ax, st)
 
 
 def _apply_cross_axes(ax, lw, ls, color, labelsize, arrow, st):
@@ -1169,7 +1360,7 @@ def _add_axis_arrows(ax, color, lw, ls):
 
 
 def top_legend(ax, ncol=None, fontsize=None, frameon=False, pad=0.10,
-               style=None):
+               style=None, markerscale=None, min_markersize=None):
     """图例放在坐标框内部顶部: 无边框、横排, 不与曲线重叠
 
     做法: 把 y 轴上限外扩 pad(默认 10%)留出一条"框内空白带",
@@ -1177,6 +1368,17 @@ def top_legend(ax, ncol=None, fontsize=None, frameon=False, pad=0.10,
     三维轴不适用此预留, 退回默认位置。
 
     v1.2: 图例位置由样式 legend_pos 决定(框内顶部/框外/角落/不显示)。
+
+    markerscale: 图例里**标记(marker)**相对字号的放大倍数(默认 1=不放大)。
+    散点图的正文点大小可用 ms/s 调, 但图例里那个点是 legend handle,
+    由 handle 尺寸独立决定、**不受正文 ms 影响**, 往往显得很小;
+    此时传 markerscale=2~3 即可单独把图例里的点放大。
+    对 ax.plot(marker=..) 与 ax.scatter 两种 handle 都有效。
+
+    min_markersize: 图例里 marker 的**绝对下限**(pt, 直径)。
+    比例放大解决不了正文 ms 本来就很小的场景(如分岔图, 点极密、ms 取得小,
+    乘 2.5 倍仍是个看不清的小点), 此时用本参数把图例点抬到下限;
+    已够大的 handle 保持不动。scatter 型 handle 内部是面积(pt^2), 会自动换算。
     """
     st = style_kwarg(style)
     loc = st.legend_loc
@@ -1196,8 +1398,17 @@ def top_legend(ax, ncol=None, fontsize=None, frameon=False, pad=0.10,
             ax.set_ylim(y0, y1 + pad * (y1 - y0))
     leg_kw = dict(loc=loc, ncol=ncol, fontsize=fontsize,
                   handletextpad=0.5, handlelength=2.6)
-    if frameon:
-        leg_kw["frameon"] = True
+    if markerscale:
+        # 只放大图例里的 marker, 不动正文点大小
+        leg_kw["markerscale"] = float(markerscale)
+    # 图例边框由样式「图例边框」决定:
+    #   "无"   -> frameon=False, **连底板都不画** => 坐标轴/刻度不被遮住
+    #   其余   -> frameon=True, 再指定框线的线型与粗细
+    # ⚠️ 历史坑: 旧版把 frameon=False 留在函数默认值里、没写进 leg_kw,
+    #    matplotlib 遂用自身默认 frameon=True, 于是图例一直带着不透明白框,
+    #    十字坐标轴带箭头时就把竖轴和刻度盖住了。这里改为显式传参。
+    fs = LEGEND_FRAMES.get(getattr(st, "legend_frame", "无"), None)
+    leg_kw["frameon"] = bool(fs) or bool(frameon)
     if outside:
         # ⚠ loc 与 bbox_to_anchor 必须配对, 否则图例会掉回框内:
         #   bbox_to_anchor 锚的是图例**由 loc 指定的那个角**, 不是中心。
@@ -1217,12 +1428,40 @@ def top_legend(ax, ncol=None, fontsize=None, frameon=False, pad=0.10,
     try:
         leg = ax.legend(handles, labels, **leg_kw)
     except Exception:
-        leg = ax.legend(handles, labels, loc="best", fontsize=fontsize)
-    if _is_dark(st.background):
-        if leg.get_frame() is None or not leg.get_frame().get_visible():
+        leg = ax.legend(handles, labels, loc="best", fontsize=fontsize,
+                        **({"markerscale": float(markerscale)} if markerscale else {}))
+    if fs is not None:
+        # 框线样式: 线型 + 粗细; 框线用文字色(浅底=黑, 深底=浅灰),
+        # 否则默认的浅灰细框几乎看不见, 选了等于没选
+        try:
+            frm = leg.get_frame()
+            if frm is not None:
+                frm.set_linestyle(fs[0])
+                frm.set_linewidth(fs[1])
+                frm.set_edgecolor("#dddddd" if _is_dark(st.background)
+                                  else "black")
+        except Exception:
             pass
-        for t in leg.get_texts():
-            t.set_color("#dddddd")
+    if min_markersize:
+        # 图例里 marker 的**绝对下限**(pt)。
+        # 为什么光靠 markerscale 不够: 分岔图这类点密度极大的图, 正文 ms 本身
+        # 就取得很小(如 0.8), 乘 2.5 倍仍是 2pt 的小点, 几乎看不出形状;
+        # 而庞加莱映射图正文 ms 大, 同样 2.5 倍已经够大。
+        # 所以这里再兜一个绝对下限: 小于下限的抬到下限, 够大的保持不动。
+        try:
+            _floor = float(min_markersize)
+            for _h in getattr(leg, "legend_handles", []):
+                if hasattr(_h, "get_markersize") and hasattr(_h, "set_markersize"):
+                    # Line2D 型 handle: 尺寸是直径(pt)
+                    if _h.get_markersize() < _floor:
+                        _h.set_markersize(_floor)
+                elif hasattr(_h, "get_sizes") and hasattr(_h, "set_sizes"):
+                    # PathCollection 型 handle: 尺寸是面积(pt^2)
+                    _sz = _h.get_sizes()
+                    if len(_sz) and max(_sz) < _floor ** 2:
+                        _h.set_sizes([_floor ** 2] * len(_sz))
+        except Exception:
+            pass
     fig = ax.figure
     fig.tight_layout()
     # 框外图例: tight_layout 之后**必须重新留空间**, 否则它会把坐标框顶回
@@ -1253,6 +1492,50 @@ def finish(fig, path_base, dpi=DPI_EXPORT, size_inch=None):
             fig.tight_layout()
         else:
             fig.tight_layout()
+        # 框外图例: finish 的 tight_layout 会重排坐标框, 必须把刚才的
+        # 预留空间补回来, 否则图例掉回框内/压住标题(top_legend 同款坑)。
+        # 仅当本图主动打了标记才生效, 对其余图无副作用。
+        # ⚠ 按图例**实际像素高度**让出空间(而非写死比例): 写死的 top=0.80
+        #   是给旧版"图幅坐标 0.86 锚点"配的, 锚点改为 transAxes 后不再适用,
+        #   且两行/三行图例高度不同, 固定值必然顾此失彼。
+        _need = getattr(fig, "_outside_legend_space", None)
+        if _need:
+            try:
+                _r = fig._get_renderer()
+                _fw, _fh = fig.get_size_inches() * fig.dpi
+                _sp = fig.subplotpars
+                if "右侧" in _need:
+                    _leg_w = 0.0
+                    for _a in fig.axes:
+                        _lg = _a.get_legend()
+                        if _lg is not None:
+                            _leg_w = max(_leg_w, _lg.get_window_extent(_r).width)
+                    if _leg_w > 0:
+                        fig.subplots_adjust(
+                            right=min(_sp.right, max(0.30, _sp.right - (_leg_w + 6.0) / _fw)))
+                if "顶部" in _need:
+                    _leg_h = 0.0
+                    for _a in fig.axes:
+                        _lg = _a.get_legend()
+                        if _lg is not None:
+                            _leg_h = max(_leg_h, _lg.get_window_extent(_r).height)
+                    if _leg_h > 0:
+                        _new_top = _sp.top - (_leg_h + 6.0) / _fh
+                        fig.subplots_adjust(top=min(_sp.top, max(0.30, _new_top)))
+                        # 标题已改用 suptitle(按图幅定位), 需按新的图例顶边再校一次
+                        if fig._suptitle is not None:
+                            _lb = None
+                            for _a in fig.axes:
+                                _lg = _a.get_legend()
+                                if _lg is not None:
+                                    _lb = _lg.get_window_extent(_r)
+                                    break
+                            if _lb is not None:
+                                _sup_y = min(0.985, (_lb.y1 + 18.0) / _fh)
+                                fig.suptitle(fig._suptitle.get_text(), y=_sup_y,
+                                             fontsize=fig._suptitle.get_fontsize())
+            except Exception:
+                pass
         # 十字形: 存盘时把原点 "0" 标签隐去(该标签落在两轴交点上, 必压曲线)。
         # ⚠ 只处理**明确标记为十字形**的轴: 这函数会给该轴装FuncFormatter,
         #   若对普通四边框图也调用, 相当于改了非十字形图的默认出图 —— 违反
@@ -1294,8 +1577,12 @@ def plot_time_series(results, var_names, t_end=None, title=None,
         fig, ax = new_fig(size, style=st)
         for i, (t, traj, label) in enumerate(results):
             c, ls, lw, mk = st.series_props(i)
+            ss = st.series_for(i)
+            msize = (ss.markersize if ss.markersize is not None
+                     else (st.marker_size if mk else None))
             ax.plot(t, traj[k], color=c, ls=ls, lw=lw,
-                    marker=mk, markersize=st.marker_size if mk else None,
+                    marker=mk, markersize=msize,
+                    markevery=ss.markevery if mk else None,
                     label=str(label))
         if t_end:
             lo = 0.0 if t_start is None else float(t_start)
@@ -1395,8 +1682,12 @@ def plot_phase_2d(results, var_names, pairs=None, size=FIG_INCH1, limits=None,
         fig, ax = new_fig(size, style=st)
         for k, (t, traj, label) in enumerate(results):
             c, ls, lw, mk = st.series_props(k)
+            ss = st.series_for(k)
+            msize = (ss.markersize if ss.markersize is not None
+                     else (st.marker_size if mk else None))
             ax.plot(traj[i], traj[j], color=c, ls=ls, lw=lw,
-                    marker=mk, markersize=st.marker_size if mk else None,
+                    marker=mk, markersize=msize,
+                    markevery=ss.markevery if mk else None,
                     label=str(label))
         ax.set_xlabel(rf"${var_names[i]}$")
         ax.set_ylabel(rf"${var_names[j]}$")
@@ -1465,9 +1756,13 @@ def plot_phase_3d(results, var_names, triples=None, size=FIG_INCH1, elev=26,
         for m, (t, traj, label) in enumerate(results):
             idx = slice(None) if max_points is None else slice(None, max_points)
             c, ls, lw, mk = st.series_props(m)
+            ss = st.series_for(m)
+            msize = (ss.markersize if ss.markersize is not None
+                     else (st.marker_size if mk else None))
             ax.plot(traj[i][idx], traj[j][idx], traj[k][idx],
                     color=c, ls=ls, lw=lw,
-                    marker=mk, markersize=st.marker_size if mk else None,
+                    marker=mk, markersize=msize,
+                    markevery=ss.markevery if mk else None,
                     label=str(label))
         ax.set_xlabel(rf"${var_names[i]}$", labelpad=2)
         ax.set_ylabel(rf"${var_names[j]}$", labelpad=2)
@@ -1519,7 +1814,8 @@ def _is_multi_series(data, depth):
 
 
 def plot_poincare(vals, var_names, plane_label="", size=FIG_INCH1, color=BLACK,
-                  ms=6.0, marker="点", style=None, group_labels=None):
+                  ms=6.0, marker="点", style=None, group_labels=None,
+                  marker2=None, color2=None, ms2=None):
     """庞加莱返回映射。
 
     vals 可以是一维(单初值, 历史行为)或等长 list(多初值分组叠加)。
@@ -1535,28 +1831,43 @@ def plot_poincare(vals, var_names, plane_label="", size=FIG_INCH1, color=BLACK,
     multi = _is_multi_series(vals, 1)
     labels_used = []
     if multi:
+        # 初值点2 专属样式是否手动填写(任一项非空即启用)
+        _g2 = bool(marker2 or color2 or ms2)
         for k, g in enumerate(vals):
             g = np.asarray(g, dtype=float).ravel()
             if g.size < 2:
                 continue
             c_k, _ls_k, _lw_k, _mk_k = st.series_props(k, marker_cycle=True)
-            # 初值点1(下标 0)手动填写的「颜色」生效(留空=配色方案循环色)
+            mk_k, filled_k, ms_k = mk, filled, ms
+            # 初值点1(下标 0)手动填写的「颜色」生效(留空=配色方案循环色);
+            # 点型/大小本就对全组生效, 无需额外处理
             if k == 0 and color is not None:
                 c_k = _scatter_color(color, c_k)
+            # 第 2 组初值(下标 1)用 点型2/颜色2/大小2 覆盖手动填写的项,
+            # 未填的项沿用初值点1 的样式 —— 其余组不受影响
+            if _g2 and k == 1:
+                if marker2:
+                    mk_k, filled_k = SCATTER_MARKERS.get(marker2, (mk, filled))
+                if color2 is not None:
+                    c_k = _scatter_color(color2, c_k)
+                if ms2:
+                    ms_k = float(ms2)
             lbl = None
             if group_labels is not None and k < len(group_labels):
                 lbl = str(group_labels[k])
             if lbl:
                 labels_used.append(lbl)
             # 相邻两次穿越构成返回映射: (v_n, v_{n+1}), 不能用roll(会错配首尾)
-            ax.plot(g[:-1], g[1:], marker=mk, ms=ms, ls="none",
-                    markerfacecolor=c_k if filled else "none",
+            ax.plot(g[:-1], g[1:], marker=mk_k, ms=ms_k, ls="none",
+                    markerfacecolor=c_k if filled_k else "none",
                     markeredgecolor=c_k, alpha=0.85, label=lbl)
         if group_labels is not None:
             _ncol, _nrows, _fs = _legend_ncol(labels_used, ax, st)
             # 单行沿用 top_legend 默认预留; 多行才加高, 免得第二行压住曲线
             _pad = 0.10 if _nrows <= 1 else (0.06 + 0.08 * _nrows)
-            top_legend(ax, ncol=_ncol, style=st, pad=_pad, fontsize=_fs)
+            top_legend(ax, ncol=_ncol, style=st, pad=_pad, fontsize=_fs,
+                        markerscale=_LEGEND_MARKERSCALE_SCATTER,
+                        min_markersize=_LEGEND_MIN_MARKERSIZE)
         _all = [np.asarray(g, dtype=float).ravel() for g in vals]
         _all = [g for g in _all if g.size]
         lim = (float(np.max(np.abs(np.concatenate(_all)))) * 1.08
@@ -1576,12 +1887,36 @@ def plot_poincare(vals, var_names, plane_label="", size=FIG_INCH1, color=BLACK,
     # 图内文字统一用英文/数学符号: Times New Roman 无中文字形,
     # 中文图名放在界面列表与文件名中
     ax.set_title(f"Poincare map ({plane_label})", fontsize=st.title_size)
+    fig.tight_layout()
     return [(f"庞加莱映射 {plane_label}", fig)]
+
+
+def _autoscale_xy(ax, x, y, pad=0.05):
+    """两轴按各自实际数据范围自动缩放（不再用统一 ±lim 对称范围）。
+
+    截面 (x, y) 两分量量级常相差很大（例如 x∈[-1,1]、y∈[-17,17]）；
+    若令两轴同取 ±max(|x|,|y|)，量级小的一轴会被拉出大片空白，
+    有界结构被压成中间一条细线。各轴取 min/max 并留 pad 比例边距即可。
+    """
+    x = np.asarray(x, dtype=float).ravel()
+    y = np.asarray(y, dtype=float).ravel()
+    x = x[np.isfinite(x)]
+    y = y[np.isfinite(y)]
+    if x.size == 0 or y.size == 0:
+        return
+
+    def _lim(v):
+        lo, hi = float(v.min()), float(v.max())
+        span = max(hi - lo, abs(hi) * 1e-6, 1e-9)
+        return lo - pad * span, hi + pad * span
+
+    ax.set_xlim(*_lim(x))
+    ax.set_ylim(*_lim(y))
 
 
 def plot_poincare_scatter(pts2, var_names, plane_label="", size=FIG_INCH1,
                           color=BLACK, ms=8.0, marker="点", style=None,
-                          group_labels=None):
+                          group_labels=None, marker2=None, color2=None, ms2=None):
     """pts2: (x, y) 两个分量的截面散点(原 poincare_py.py 的散点图形式)
 
     多初值: pts2 传 list[(x, y), ...] 时按配色循环取色 + 图例, 与
@@ -1594,46 +1929,63 @@ def plot_poincare_scatter(pts2, var_names, plane_label="", size=FIG_INCH1,
     multi = _is_multi_series(pts2, 2)
     labels_used = []
     if multi:
+        # 初值点2 专属样式是否手动填写(任一项非空即启用)
+        _g2 = bool(marker2 or color2 or ms2)
         for k, g in enumerate(pts2):
             gx = np.asarray(g[0], dtype=float).ravel()
             gy = np.asarray(g[1], dtype=float).ravel()
             if gx.size == 0 or gy.size == 0:
                 continue
             c_k, _ls_k, _lw_k, _mk_k = st.series_props(k, marker_cycle=True)
-            # 初值点1(下标 0)手动填写的「颜色」生效(留空=配色方案循环色)
+            mk_k, filled_k, ms_k = mk, filled, ms
+            # 初值点1(下标 0)手动填写的「颜色」生效(留空=配色方案循环色);
+            # 点型/大小本就对全组生效, 无需额外处理
             if k == 0 and color is not None:
                 c_k = _scatter_color(color, c_k)
+            # 第 2 组初值(下标 1)用 点型2/颜色2/大小2 覆盖手动填写的项,
+            # 未填的项沿用初值点1 的样式 —— 其余组不受影响
+            if _g2 and k == 1:
+                if marker2:
+                    mk_k, filled_k = SCATTER_MARKERS.get(marker2, (mk, filled))
+                if color2 is not None:
+                    c_k = _scatter_color(color2, c_k)
+                if ms2:
+                    ms_k = float(ms2)
             lbl = None
             if group_labels is not None and k < len(group_labels):
                 lbl = str(group_labels[k])
             if lbl:
                 labels_used.append(lbl)
-            ax.scatter(gx, gy, s=ms * 4, marker=mk,
-                       facecolor=c_k if filled else "none", edgecolor=c_k,
-                       linewidths=0 if filled else 0.6, label=lbl)
+            ax.scatter(gx, gy, s=ms_k * 4, marker=mk_k,
+                       facecolor=c_k if filled_k else "none", edgecolor=c_k,
+                       linewidths=0 if filled_k else 0.6, label=lbl)
         if group_labels is not None:
             _ncol, _nrows, _fs = _legend_ncol(labels_used, ax, st)
+            # 单行沿用 top_legend 默认预留; 多行才加高, 免得第二行压住曲线
             _pad = 0.10 if _nrows <= 1 else (0.06 + 0.08 * _nrows)
-            top_legend(ax, ncol=_ncol, style=st, pad=_pad, fontsize=_fs)
-        _mx = [float(np.max(np.abs(np.asarray(g[0], float).ravel())))
-               for g in pts2 if np.asarray(g[0], float).size]
-        _my = [float(np.max(np.abs(np.asarray(g[1], float).ravel())))
-               for g in pts2 if np.asarray(g[1], float).size]
-        lim = (max(_mx + [0.0]) if _mx else 0.0)
-        lim = max(lim, max(_my + [0.0]) if _my else 0.0) * 1.08
+            top_legend(ax, ncol=_ncol, style=st, pad=_pad, fontsize=_fs,
+                        markerscale=_LEGEND_MARKERSCALE_SCATTER,
+                        min_markersize=_LEGEND_MIN_MARKERSIZE)
+        _xs = [np.asarray(g[0], dtype=float).ravel() for g in pts2
+               if np.asarray(g[0], dtype=float).size]
+        _ys = [np.asarray(g[1], dtype=float).ravel() for g in pts2
+               if np.asarray(g[1], dtype=float).size]
+        X = np.concatenate(_xs) if _xs else np.array([])
+        Y = np.concatenate(_ys) if _ys else np.array([])
     else:
         c0, _ls, _lw, _mk = st.series_props(0, marker_cycle=True)
         color = _scatter_color(color, c0)
         ax.scatter(pts2[0], pts2[1], s=ms * 4, marker=mk,
                    facecolor=color if filled else "none", edgecolor=color,
                    linewidths=0 if filled else 0.6)
-        lim = max(float(np.max(np.abs(pts2[0]))),
-                  float(np.max(np.abs(pts2[1])))) * 1.08
-    ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim)
+        X = np.asarray(pts2[0], dtype=float).ravel()
+        Y = np.asarray(pts2[1], dtype=float).ravel()
+    _autoscale_xy(ax, X, Y)
     ax.set_xlabel(rf"${var_names[0]}$")
     ax.set_ylabel(rf"${var_names[1]}$")
     style_axes(ax, style=st, fig_kind="poincare")
     ax.set_title(f"Poincare section ({plane_label})", fontsize=st.title_size)
+    fig.tight_layout()
     return [(f"庞加莱截面 {plane_label}", fig)]
 
 
@@ -1642,6 +1994,18 @@ def plot_poincare_scatter(pts2, var_names, plane_label="", size=FIG_INCH1,
 # ======================================================================
 # 图例为单行而自动缩字号的下限(点); 再小就认不出标签了
 _FS_MIN = 7.5
+
+# 散点图「图例里那个点」的放大倍数。
+# 正文散点大小可由 ms/s 调整, 但图例里的 marker 是 legend handle,
+# 尺寸独立于正文, 默认偏小(尤其多组时每组只画一个小点, 几乎看不出形状)。
+# 这里统一放大, 只影响图例, 不影响正文数据点。
+_LEGEND_MARKERSCALE_SCATTER = 2.5
+
+# 图例里 marker 的绝对下限(直径 pt)。
+# 分岔图这类点极密的图, 正文 ms 本身取得很小(如 0.8), 乘 2.5 倍仍只有 2pt,
+# 看不出形状; 庞加莱映射图正文 ms 大, 同样 2.5 倍已经够大。
+# 所以两者配一个绝对下限: 小于下限的抬到下限, 够大的不动。
+_LEGEND_MIN_MARKERSIZE = 7.0
 
 
 def _text_width_px(text, prop, ismath=False):
@@ -1800,7 +2164,9 @@ def plot_bifurcation(xs, ys, param_name="c", var_name="x", size=FIG_INCH1,
             _ncol, _nrows, _fs = _legend_ncol(labels_used, ax, st)
             # 单行沿用 top_legend 默认预留; 多行才加高, 免得第二行压住曲线
             _pad = 0.10 if _nrows <= 1 else (0.06 + 0.08 * _nrows)
-            top_legend(ax, ncol=_ncol, style=st, pad=_pad, fontsize=_fs)
+            top_legend(ax, ncol=_ncol, style=st, pad=_pad, fontsize=_fs,
+                        markerscale=_LEGEND_MARKERSCALE_SCATTER,
+                        min_markersize=_LEGEND_MIN_MARKERSIZE)
     else:
         c0, _ls, _lw, _mk = st.series_props(0, marker_cycle=True)
         # color 留空(None, 哨兵默认)时单初值仍恒为黑, 与旧版逐点一致
@@ -1846,6 +2212,7 @@ def plot_bifurcation(xs, ys, param_name="c", var_name="x", size=FIG_INCH1,
             mark_bifurcation(ax, marks, pname=param_name)
         except Exception:            # noqa: BLE001  标注失败不影响出图
             pass
+    fig.tight_layout()
     return [(f"分岔图 ({var_name} vs {param_name}{suffix})", fig)]
 
 
@@ -1858,6 +2225,9 @@ def plot_lyapunov(pvals, le, param_name="c", size=FIG_INCH, view=None,
     fig, ax = new_fig(size, style=st)
     le = np.atleast_2d(le)
     n = le.shape[1]
+    # 单点谱(pvals=None)时用行序号作横轴, 仍给出可读的散点
+    if pvals is None:
+        pvals = np.arange(le.shape[0])
     for k in range(n):
         c, ls, lw, _mk = st.series_props(k)
         ax.plot(pvals, le[:, k], lw=lw, color=c, ls=ls, label=rf"$L_{k+1}$")
@@ -1869,6 +2239,382 @@ def plot_lyapunov(pvals, le, param_name="c", size=FIG_INCH, view=None,
     top_legend(ax, style=st)
     style_axes(ax, style=st, fig_kind="lyapunov")
     return [(f"Lyapunov 指数谱 (vs {param_name})", fig)]
+
+
+def plot_lyapunov_convergence(t_wins, le_matrix, avg_divs=None,
+                              size=FIG_INCH, style=None):
+    """Lyapunov 谱各分量随采样时长 T 的收敛曲线(横轴 log T)。
+
+    t_wins    : (K,) 采样时长序列
+    le_matrix : (K, dim) 各 T 下的降序谱(与 t_wins 对齐)
+    avg_divs  : (K,) 各 T 下的平均散度(可选, 虚线对照 Σλᵢ)
+    """
+    st = style_kwarg(style)
+    fig, ax = new_fig(size, style=st)
+    t_wins = np.asarray(t_wins, dtype=float)
+    le_matrix = np.atleast_2d(le_matrix)
+    K, n = le_matrix.shape
+    for k in range(n):
+        c, ls, lw, _mk = st.series_props(k)
+        ax.plot(t_wins, le_matrix[:, k], lw=lw, color=c, ls=ls,
+                marker="o", ms=4, label=rf"$L_{k + 1}$")
+    if avg_divs is not None:
+        ax.plot(t_wins, np.asarray(avg_divs, dtype=float), "k--", lw=1.0,
+                label=r"$\langle\nabla\!\cdot\!F\rangle$")
+    ax.set_xscale("log")
+    ax.axhline(0.0, color=GRAY, lw=0.8, ls="--")
+    ax.set_xlabel("Sampling window $T$ (log scale)")
+    ax.set_ylabel("Lyapunov exponents")
+    top_legend(ax, style=st)
+    style_axes(ax, style=st, fig_kind="lyapunov")
+    return [("Lyapunov 谱收敛性 (vs T)", fig)]
+
+
+def plot_eigen_spectrum(spec, param_name="a", size=FIG_INCH1, style=None,
+                        series_styles=None):
+    """平衡点特征值谱: 上幅 Re(λ) (虚轴穿越=失稳), 下幅 Im(λ); 共享横轴。
+
+    spec : engine.equilibrium_eigen_spectrum 的返回值
+    颜色按分支区分(与 Lyapunov 谱同一套序列色), 分支内 λ1/λ2/λ3 用
+    实线/虚线/点线; 失稳事件处画竖点线并标注 SN / Hopf。
+    下幅 Im(λ): 共轭对画成上下对称两条线, 合并成实根时归零 —— 直接给出
+    振荡角频率与实/复结构(平衡点的稳定性只看上幅 Re(λ), 与 |λ| 无关)。
+    图例逐曲线标注 λi(Ej), 其中 Ej = 第 j 支平衡点分支。
+    series_styles : 可选, [(dim,) 每条 λ 的样式覆盖] 长度 3, 元素为
+                 {"color": None或matplotlib颜色, "ls": None或"-"/"--"/":"/"-."},
+                 None 或 {"color": None} 均表示该 λ 走默认样式。
+    """
+    st = style_kwarg(style)
+    st.apply_rcparams()
+    fig = Figure(figsize=size, dpi=DPI_SCREEN)
+    if st.background and st.background != "white":
+        fig.patch.set_facecolor(st.background)
+    ax1 = fig.add_subplot(211)
+    ax2 = fig.add_subplot(212, sharex=ax1)
+    dark = st.background and st.background != "white" and \
+        _is_dark(st.background)
+    for ax in (ax1, ax2):
+        if st.background and st.background != "white":
+            ax.set_facecolor(st.background)
+        if dark:
+            _apply_dark_axes(ax)
+        if st.show_grid:
+            _apply_grid(ax, st)
+
+    pvals = np.asarray(spec["pvals"], dtype=float)
+    lss = ["-", "--", ":"]
+    if series_styles:
+        series_styles = list(series_styles) + [None] * 3
+    else:
+        series_styles = [None] * 3
+    for j, br in enumerate(spec["branches"]):
+        c, _ls, lw, _mk = st.series_props(j)
+        for i in range(br["eig"].shape[1]):
+            ov = series_styles[i] or {}
+            cc = ov.get("color") or c
+            ll = ov.get("ls") or lss[i % 3]
+            re = br["eig"][:, i].real
+            im = br["eig"][:, i].imag
+            # 图例逐曲线标注: λi(Ej), Ej=第 j 支平衡点(平衡点习惯记 E)
+            lbl = rf"$\lambda_{{{i + 1}}}(E_{{{j + 1}}})$"
+            ax1.plot(pvals, re, color=cc, ls=ll, lw=lw, label=lbl)
+            ax2.plot(pvals, im, color=cc, ls=ll, lw=lw)
+
+    seen_p = {}
+    for ev in spec["events"]:
+        seen_p.setdefault(round(ev["p"], 12), set()).add(ev["kind"])
+    for p, kinds in sorted(seen_p.items()):
+        for ax in (ax1, ax2):
+            ax.axvline(p, color=GRAY, lw=0.8, ls=":")
+        tag = "Hopf" if "hopf" in kinds else "SN"
+        ax1.annotate(tag, xy=(p, 1.0),
+                     xycoords=("data", "axes fraction"),
+                     xytext=(0, -1), textcoords="offset points",
+                     ha="center", va="top", fontsize=8, color=GRAY)
+
+    ax1.axhline(0.0, color=GRAY, lw=0.8, ls="--")
+    ax1.set_ylabel(r"$\mathrm{Re}\,\lambda$")
+    ax2.axhline(0.0, color=GRAY, lw=0.8, ls="--")
+    ax2.set_ylabel(r"$\mathrm{Im}\,\lambda$")
+    ax2.set_xlabel(rf"Parameter ${param_name}$")
+    if spec["branches"]:
+        n_curve = sum(br["eig"].shape[1] for br in spec["branches"])
+        # 图例约定: ≤4 项占一行; ≥5 项分两行, 均衡拆分(每行 ≤4)
+        ncol = n_curve if n_curve <= 4 else -(-n_curve // 2)
+        top_legend(ax1, style=st, ncol=ncol, fontsize=8)
+    for ax in (ax1, ax2):
+        style_axes(ax, style=st, fig_kind="lyapunov")
+    ax1.tick_params(labelbottom=False)
+    return [(f"平衡点特征值谱 (Re λ, Im λ vs {param_name})", fig)]
+
+
+def plot_floquet_spectrum(spec, param_name="a", size=FIG_INCH1, style=None,
+                          series_styles=None):
+    """周期轨道 Floquet 乘子谱: 上幅 Re(λ), 下幅 |λ|(对数) + 单位圆参考线。
+
+    spec : engine.floquet_spectrum 的返回值
+    与平衡点谱的区别: 这里的判据是 **|λ| = 1**(单位圆), 不是 Re(λ)=0。
+      |λ| 上穿 1 且穿点接近 -1 -> 倍周期(flip)
+      |λ| 上穿 1 且穿点接近 +1 -> 周期轨道鞍结(cycle fold)
+      |λ| 上穿 1 且为复对       -> 环面(Neimark-Sacker)
+    下幅用对数刻度, 因为乘子可以跨好几个量级(强收缩方向 ~1e-7)。
+    图例逐曲线标注 λi(Γj), Γj = 第 j 条周期轨道。
+    series_styles : 可选, 每条 λ 的样式覆盖(同 plot_eigen_spectrum)。
+    """
+    st = style_kwarg(style)
+    st.apply_rcparams()
+    fig = Figure(figsize=size, dpi=DPI_SCREEN)
+    if st.background and st.background != "white":
+        fig.patch.set_facecolor(st.background)
+    ax1 = fig.add_subplot(211)
+    ax2 = fig.add_subplot(212, sharex=ax1)
+    dark = st.background and st.background != "white" and \
+        _is_dark(st.background)
+    for ax in (ax1, ax2):
+        if st.background and st.background != "white":
+            ax.set_facecolor(st.background)
+        if dark:
+            _apply_dark_axes(ax)
+        if st.show_grid:
+            _apply_grid(ax, st)
+
+    pvals = np.asarray(spec["pvals"], dtype=float)
+    n_mul = int(spec.get("n_mul", 1))
+    lss = ["-", "--", ":", "-."]
+    if series_styles:
+        series_styles = list(series_styles) + [None] * 4
+    else:
+        series_styles = [None] * 4
+    # 下幅 |λ| 纵轴用全体正乘子的稳健分位数定界: 个别孤立离群点
+    # (如级联末端 ~1e-11 的强收缩乘子)不应把对数轴拉出大片空白。
+    _ab_all = np.concatenate([np.abs(br["eig"]).ravel()
+                              for br in spec["branches"]]) \
+        if spec["branches"] else np.asarray([])
+    _pos = _ab_all[np.isfinite(_ab_all) & (_ab_all > 0)]
+    if _pos.size:
+        lo_lim = max(float(np.percentile(_pos, 0.5)) / 2.0, 1e-12)
+        hi_lim = max(float(np.percentile(_pos, 99.9)) * 1.3, 1.05)
+        lo_lim = min(lo_lim, 0.5)      # 下界不高于单位圆的一半
+    else:
+        lo_lim, hi_lim = 1e-12, 10.0
+    for j, br in enumerate(spec["branches"]):
+        c, _ls, lw, _mk = st.series_props(j)
+        for i in range(br["eig"].shape[1]):
+            ov = series_styles[i] or {}
+            cc = ov.get("color") or c
+            ll = ov.get("ls") or lss[i % 4]
+            re = br["eig"][:, i].real
+            ab = np.abs(br["eig"][:, i])
+            lbl = rf"$\lambda_{{{i + 1}}}(\Gamma_{{{j + 1}}})$"
+            ax1.plot(pvals, re, color=cc, ls=ll, lw=lw, label=lbl)
+            ax2.plot(pvals, np.clip(ab, 1e-14, None), color=cc, ls=ll, lw=lw)
+
+    tag_cn = {"flip": "flip", "cycle-fold": "fold",
+              "neimark-sacker": "NS"}
+    seen_p = {}
+    for ev in spec["events"]:
+        seen_p.setdefault(round(ev["p"], 12), set()).add(ev["kind"])
+    for p, kinds in sorted(seen_p.items()):
+        for ax in (ax1, ax2):
+            ax.axvline(p, color=GRAY, lw=0.8, ls=":")
+        tag = "/".join(tag_cn.get(k, k) for k in sorted(kinds))
+        ax2.annotate(tag, xy=(p, 1.0), xycoords=("data", "axes fraction"),
+                     xytext=(0, -1), textcoords="offset points",
+                     ha="center", va="top", fontsize=8, color=GRAY)
+
+    ax1.axhline(0.0, color=GRAY, lw=0.8, ls="--")
+    ax1.set_ylabel(r"$\mathrm{Re}\,\lambda$")
+    ax2.axhline(1.0, color=GRAY, lw=0.9, ls="--")
+    ax2.set_yscale("log")
+    ax2.set_ylim(lo_lim, hi_lim)
+    ax2.set_ylabel(r"$|\lambda|$")
+    ax2.set_xlabel(rf"Parameter ${param_name}$")
+    if spec["branches"]:
+        n_curve = sum(br["eig"].shape[1] for br in spec["branches"])
+        # 图例约定: ≤4 项占一行; ≥5 项分两行, 均衡拆分(每行 ≤4)
+        ncol = n_curve if n_curve <= 4 else -(-n_curve // 2)
+        top_legend(ax1, style=st, ncol=ncol, fontsize=8)
+    for ax in (ax1, ax2):
+        style_axes(ax, style=st, fig_kind="lyapunov")
+    ax1.tick_params(labelbottom=False)
+    return [(f"周期轨道乘子谱 (Re λ, |λ| vs {param_name})", fig)]
+
+
+def plot_l1_spectrum(spec, param_name="p", size=FIG_INCH, style=None):
+    """第一 Lyapunov 系数谱 l1(p): 单幅曲线 + 符号底纹 + Hopf 候选标注。
+
+    spec : normalform.l1_spectrum 的返回值
+    曲线为沿平衡点分支延拓的 l1(p) (广义 Kuznetsov 公式, 非 Hopf 点亦有值);
+    l1>0 区浅红底(亚临界环侧)、l1<0 区浅蓝底(超临界环侧);
+    l1 过零且 Re λ 变号处画红点并标注 "Hopf"。
+    Im λ → 0(公式奇异)处曲线留空(NaN 断开)。
+    """
+    st = style_kwarg(style)
+    st.apply_rcparams()
+    fig = Figure(figsize=size, dpi=DPI_SCREEN)
+    if st.background and st.background != "white":
+        fig.patch.set_facecolor(st.background)
+    ax = fig.add_subplot(111)
+    dark = st.background and st.background != "white" and _is_dark(st.background)
+    if st.background and st.background != "white":
+        ax.set_facecolor(st.background)
+    if dark:
+        _apply_dark_axes(ax)
+    if st.show_grid:
+        _apply_grid(ax, st)
+
+    p = np.asarray(spec["pvals"], dtype=float)
+    l1 = np.asarray(spec["l1"], dtype=float)
+    lam = np.asarray(spec["lam"])
+
+    # 符号底纹(仅在有限段着色)
+    fin = np.isfinite(l1)
+    pv = np.where(fin, p, np.nan)
+    if fin.any():
+        ax.fill_between(pv, l1, 0.0, where=(l1 > 0) & fin,
+                        color="#f6c8c8" if not dark else "#5a2b2b",
+                        alpha=0.55, linewidth=0, zorder=1)
+        ax.fill_between(pv, l1, 0.0, where=(l1 < 0) & fin,
+                        color="#c8ddf6" if not dark else "#24395a",
+                        alpha=0.55, linewidth=0, zorder=1)
+    ax.axhline(0.0, color="#888888", lw=0.9, ls="--", zorder=2)
+    ax.plot(p, l1, color="#1a4d8f" if not dark else "#7fb2e5",
+            lw=1.6, zorder=3, label=r"$\ell_1(p)$")
+
+    # Hopf 候选
+    for h in spec.get("hopf", []):
+        ax.plot([h["p"]], [0.0], marker="o", ms=7, color="red",
+                zorder=5, mec="darkred", mew=0.8)
+        ax.annotate("Hopf", (h["p"], 0.0), textcoords="offset points",
+                    xytext=(5, -13), fontsize=9, color="red", ha="left")
+
+    ax.set_xlabel(param_name)
+    ax.set_ylabel(r"$\ell_1$")
+    # 图例置顶(两行两列, 避开曲线区)
+    from matplotlib.patches import Patch
+    handles = [Patch(fc="#c8ddf6" if not dark else "#24395a",
+                     label="supercritical " + r"($\ell_1<0$)"),
+               Patch(fc="#f6c8c8" if not dark else "#5a2b2b",
+                     label="subcritical " + r"($\ell_1>0$)"),
+               plt.Line2D([], [], color="#1a4d8f" if not dark else "#7fb2e5",
+                          lw=1.6, label=r"$\ell_1(p)$"),
+               plt.Line2D([], [], marker="o", color="red", ls="",
+                          label="Hopf")]
+    ax.legend(handles=handles, loc="lower center",
+              bbox_to_anchor=(0.5, 1.0), ncol=2, frameon=False, fontsize=8,
+              columnspacing=1.4, handlelength=1.6)
+    fig.tight_layout()
+    return [(f"第一 Lyapunov 系数谱 (l1 vs {param_name})", fig)]
+
+
+
+
+def plot_basin_stability(spec, param_name="a", size=FIG_INCH1, style=None):
+    """盆地测度扫描 S_B(p): 上幅各列盆地占比(堆叠面积), 下幅吸引子个数与盆地熵
+
+    spec : extra.basin_stability_scan 的返回值
+    上幅纵轴 0..1, 每一层是一类终态(平衡点 E0../周期轨 LC1../混沌/未定/发散),
+    层宽即该吸引子的 basin stability; 出现-消失事件画竖点线并标注。
+    下幅左轴吸引子个数 N_att(阶梯线), 右轴盆地测度熵 H = -Σ f ln f(nat):
+    单吸引子时 H=0, 多稳态共存时 H>0, 危机(=盆地突变)表现为 N_att 与 H 的跳变。
+    配色与吸引子盆一致: 平衡点走序列色, 周期轨用品红系, 混沌灰、未定浅灰。
+    """
+    st = style_kwarg(style)
+    st.apply_rcparams()
+    fig = Figure(figsize=size, dpi=DPI_SCREEN)
+    if st.background and st.background != "white":
+        fig.patch.set_facecolor(st.background)
+    ax1 = fig.add_subplot(211)
+    ax2 = fig.add_subplot(212, sharex=ax1)
+    dark = st.background and st.background != "white" and _is_dark(st.background)
+    for ax in (ax1, ax2):
+        if st.background and st.background != "white":
+            ax.set_facecolor(st.background)
+        if dark:
+            _apply_dark_axes(ax)
+        if st.show_grid:
+            _apply_grid(ax, st)
+
+    info = spec["info"]
+    ps = np.asarray(spec["values"], dtype=float)
+    frac = np.asarray(spec["frac"], dtype=float)
+    labels = list(spec["labels"])
+    K = frac.shape[1]
+
+    # ---- 配色(与吸引子盆同一套槽位语义) ----
+    base = [("#%02x%02x%02x" % tuple(int(round(255 * c)) for c in col))
+            for col in st.colors]
+    seen, palette = set(), []
+    for h in base + ["#d62728", "#1f77b4", "#2ca02c", "#9467bd",
+                     "#ff7f0e", "#8c564b", "#17becf", "#bcbd22"]:
+        if h not in seen:
+            seen.add(h)
+            palette.append(h)
+    lc_pal = ["#ff00ff", "#e377c2", "#c44e9c", "#a0468a", "#7b3f8f"]
+    lc0 = int(info.get("lc_slot0", 0))
+    ch = int(info.get("chaos_slot", K - 2))
+    und = int(info.get("und_slot", K - 1))
+    colors = []
+    for k in range(K):
+        if k < lc0:
+            colors.append(palette[k % len(palette)])
+        elif k < ch:
+            colors.append(lc_pal[(k - lc0) % len(lc_pal)])
+        elif k == ch:
+            colors.append("#8c8c8c")
+        elif k == und:
+            colors.append("#b8b8b8")
+        else:
+            colors.append("#dcdcdc")
+
+    cols = [k for k in range(K) if frac[:, k].max() > 0]
+    if cols:
+        ax1.stackplot(ps, *[frac[:, k] for k in cols],
+                      colors=[colors[k] for k in cols],
+                      labels=[labels[k] for k in cols],
+                      alpha=0.92, edgecolor="white", linewidth=0.3)
+    ax1.set_ylim(0.0, 1.14)          # 顶部留窄白带给图例(室内图例规范)
+    ax1.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
+    ax1.set_ylabel(r"Basin fraction $S_B$")
+    ax1.set_title(rf"Basin stability vs ${param_name}$", fontsize=11)
+    ax1.tick_params(labelbottom=False)
+    if cols:
+        top_legend(ax1, style=st, ncol=min(len(cols), 5), fontsize=8)
+
+    # ---- 事件: 占比跨过阈值的参数点(图内标注用英文, 避免中文字形缺失) ----
+    seen_p = {}
+    for p_mid, name, kind in spec.get("events") or []:
+        tag = (name + (" birth" if kind == "出现" else " loss"))
+        seen_p.setdefault(round(float(p_mid), 12), []).append(tag)
+    for p, tags in sorted(seen_p.items()):
+        for ax in (ax1, ax2):
+            ax.axvline(p, color=GRAY, lw=0.7, ls=":")
+        ax2.annotate("/".join(tags), xy=(p, 1.0), xycoords=("data", "axes fraction"),
+                     xytext=(0, -1), textcoords="offset points",
+                     ha="center", va="top", fontsize=7, color=GRAY,
+                     rotation=90)
+
+    # ---- 下幅: 吸引子个数 + 盆地熵 ----
+    ax2.step(ps, np.asarray(spec["n_att"], dtype=float), where="mid",
+             color=BLACK, lw=1.2)
+    ax2.set_ylabel(r"attractor count $N_{\mathrm{att}}$")
+    ax2.set_xlabel(rf"Parameter ${param_name}$")
+    ymax = max(2.0, float(np.max(spec["n_att"])) + 0.6)
+    ax2.set_ylim(0.0, ymax)
+    ax2b = ax2.twinx()
+    ax2b.plot(ps, np.asarray(spec["entropy"], dtype=float), ls="--", lw=1.0,
+              color=palette[1 % len(palette)], marker="o", ms=2.5)
+    ax2b.set_ylabel("basin entropy $H$ (nat)", fontsize=9)
+    ax2b.set_ylim(bottom=0.0)
+    if dark:
+        _apply_dark_axes(ax2b)
+    for ax in (ax1, ax2):
+        style_axes(ax, style=st, fig_kind="lyapunov")
+    try:
+        fig.tight_layout()               # 双 y 轴标签较宽, 防右缘裁剪
+    except Exception:
+        pass
+    return [(f"盆地测度 S_B vs {param_name}", fig)]
 
 
 # 注: 原先这里有 plot_kaplan_yorke(), 但 runner 从未调用它 —— Kaplan-Yorke
@@ -2009,8 +2755,12 @@ def plot_power_spectrum(f, amp, info, var_label="x", size=FIG_INCH1,
 def plot_basin(X, Y, basin, info, size=FIG_INCH1, style=None):
     """吸引子盆: 初值网格 -> 终态归属平衡点的着色图"""
     from matplotlib.colors import ListedColormap, BoundaryNorm
+    from matplotlib.patches import Patch
     st = style_kwarg(style)
     fig, ax = new_fig(size, style=st)
+    # 兼容两种输入: run_all 传 1D 坐标轴(xs, ys), demo 传 2D meshgrid
+    if getattr(X, "ndim", 0) == 1 and getattr(Y, "ndim", 0) == 1:
+        X, Y = np.meshgrid(X, Y)
     K = int(basin.max()) + 1
     # 用「配色方案」的主色作为盆地图的分类色, 使整套图配色统一
     base = [("#%02x%02x%02x" % tuple(int(round(255 * c)) for c in col))
@@ -2022,10 +2772,47 @@ def plot_basin(X, Y, basin, info, size=FIG_INCH1, style=None):
         if h not in seen:
             seen.add(h)
             palette.append(h)
+    OUTSIDE_GRAY = "#cfcfcf"                       # 标签外(周期/混沌吸引子)固定灰
+    # ---- 平衡点自定义样式(颜色/符号/大小) ----
+    # info["eq_styles"]: list[dict], 每个 = {"color":, "marker":, "size":};
+    #   字段空/缺省 -> 用系统默认(调色板色 / 圆 / 6)。
+    #   灰度打印时颜色无法区分, 故允许每平衡点单独指定 marker 形状 + 大小,
+    #   图例与盆域叠加的符号一致, 灰度下靠形状区分。
+    _eq_styles = info.get("eq_styles") or []
+    _n_style = len(_eq_styles) if isinstance(_eq_styles, (list, tuple)) else 0
+    # outside 颜色: 用户末行(列表末位)自定义 或 默认浅灰; 同时用于底图灰区与图例
+    _ostyle = (_eq_styles[_n_style - 1] if (
+        isinstance(_eq_styles, (list, tuple))
+        and 0 <= (_n_style - 1) < len(_eq_styles)) else None)
+    outside_color = (isinstance(_ostyle, dict) and _ostyle.get("color")) or OUTSIDE_GRAY
+    # 标签槽位(方案 A): info 携带 outside_label(灰"标签外/未定")与
+    # lim_label/chaos_label(极限环/混沌, 固定槽位 6/7)。
+    # 旧版无条件把末位 K-1 涂灰, 分类启用后会误伤混沌槽位, 改为按 info 槽位着色。
+    outside_lab = info.get("outside_label", K - 1)
+    _classify = bool(info.get("classify_non_eq", False))
+    lim_lab = info.get("lim_label")
+    chaos_lab = info.get("chaos_label")
     colors = [palette[i % len(palette)] for i in range(K)]
-    colors.append("#cfcfcf")                       # 标签外(周期/混沌吸引子)
+    if isinstance(outside_lab, int) and 0 <= outside_lab < K:
+        colors[outside_lab] = outside_color
+    def _style_of(k):
+        _s = _eq_styles[k] if (isinstance(_eq_styles, (list, tuple)) and 0 <= k < len(_eq_styles)) else None
+        if not isinstance(_s, dict):
+            _s = {}
+        return (
+            _s.get("color") or palette[k % len(palette)],
+            _s.get("marker") or "o",
+            float(_s.get("size")) if _s.get("size") not in (None, "") else 6.0,
+        )
+    # 把平衡点 k 的自定义颜色同步进 colormap(盆域底色也用自定义色)
+    for k in range(K):       # 平衡点自定义色; 灰"标签外"槽位不覆盖
+        if k == outside_lab:
+            continue
+        if (isinstance(_eq_styles, (list, tuple)) and k < len(_eq_styles)
+                and isinstance(_eq_styles[k], dict) and _eq_styles[k].get("color")):
+            colors[k] = _eq_styles[k]["color"]
     cmap = ListedColormap(colors)
-    bounds = np.arange(0, K + 2) - 0.5
+    bounds = np.arange(0, K + 1) - 0.5
     norm = BoundaryNorm(bounds, cmap.N)
     ax.pcolormesh(X, Y, basin, cmap=cmap, norm=norm, shading="auto",
                   rasterized=True)
@@ -2035,19 +2822,251 @@ def plot_basin(X, Y, basin, info, size=FIG_INCH1, style=None):
     ax.set_title(f"Basin of attraction ({pv[0]}-{pv[1]})",
                  fontsize=st.title_size)
     style_axes(ax, style=st, fig_kind="basin")
-    # 图例说明: 画布只用英文(与既有规范一致, Times/DejaVu 无中文字形)
-    labels = info.get("labels", [])
-    if labels:
-        txt = "legend:\n" + "\n".join(
-            f"[{i}] " + (lab if i < len(labels) else "outside")
-            for i, lab in enumerate(labels))
-        txt += f"\n[{len(labels)}] outside (not converged to eq.)"
-        # 不写死 family: 跟随当前字体方案(含中文兜底),
-        # 避免写死 DejaVu Sans 后无汉字字形变方框
-        fig.text(0.012, 0.012, txt, fontsize=7.5, va="bottom", ha="left",
-                 color="#dddddd" if _is_dark(st.background) else "#333333")
-    return [(f"吸引子盆 {pv[0]}-{pv[1]}", fig)]
+    # 图例: 带颜色块的 Patch 句柄。位置/字号/边框/换行全部跟随「绘图设置」,
+    # 与其余图例(top_legend)保持一致; 文字只用 E0/E1/... 不带坐标。
+    n_eq = int(info.get("n_equilibria", 0))
+    K = int(basin.max()) + 1
+    _present = set(int(v) for v in np.unique(basin))
+    has_outside = (isinstance(outside_lab, int) and outside_lab in _present)
+    def _neq_slot_style(_nl):
+        """极限环/混沌槽位的自定义样式 dict。
 
+        槽位 6/7 与「平衡点/类别样式」面板行 6/7(limit cycle/chaos)一一对应
+        (n_eq<=6 时); 平衡点超过 6 个时槽位自动顺延, 不再对应面板行, 返回
+        空 dict 走系统默认(palette 槽位色 #ff00ff/#8c8c8c)。
+        """
+        if (n_eq <= 6 and isinstance(_eq_styles, (list, tuple))
+                and 0 <= _nl < len(_eq_styles)
+                and isinstance(_eq_styles[_nl], dict)):
+            return _eq_styles[_nl]
+        return {}
+    # ---- 盆域符号叠加(灰度可区分) ----
+    # 每个平衡点区域按网格步长稀疏撒该平衡点的 marker, 符号/大小/颜色与图例一致。
+    _stride = max(1, int(round(min(basin.shape) / 22.0)))
+    _mask = basin[::_stride, ::_stride]
+    for k in range(n_eq):
+        if k >= K:
+            break
+        if not (basin == k).any():
+            continue
+        _col, _mk, _sz = _style_of(k)
+        _yi, _xi = np.nonzero(_mask == k)
+        _ys = _yi * _stride
+        _xs = _xi * _stride
+        if _ys.size == 0:
+            continue
+        ax.scatter(X[_ys, _xs], Y[_ys, _xs],
+                   marker=_mk, s=float(_sz) * 18.0, c=_col,
+                   linewidths=0.4, edgecolors="k", alpha=0.95, zorder=3)
+    # outside 区域符号叠加: 用末行(标签外)自定义的 marker/size, 颜色取区域色
+    # (与底图/图例同源), 靠黑描边在灰度下也能区分形状。
+    if has_outside:
+        _ocol, _omk, _osz = _style_of(_n_style - 1)
+        _yi, _xi = np.nonzero(_mask == outside_lab)
+        _ys = _yi * _stride
+        _xs = _xi * _stride
+        if _ys.size > 0:
+            ax.scatter(X[_ys, _xs], Y[_ys, _xs],
+                       marker=_omk, s=float(_osz) * 18.0, c=outside_color,
+                       linewidths=0.4, edgecolors="k", alpha=0.95, zorder=3)
+    # 极限环/混沌区域符号叠加(与图例同 marker, 灰度打印可区分)。
+    # 用户在样式面板行 6/7 自定义的颜色/符号/大小优先; 留空回退
+    # palette 槽位色(#ff00ff/#8c8c8c)与默认符号 ^/X。
+    for _nl, _nmk in ((lim_lab, "^"), (chaos_lab, "X")):
+        if _classify and isinstance(_nl, int) and _nl in _present:
+            _sd = _neq_slot_style(_nl)
+            _ncol = _sd.get("color") or palette[_nl % len(palette)]
+            _mkr = _sd.get("marker") or _nmk
+            _ssz = (float(_sd["size"]) * 18.0
+                    if _sd.get("size") not in (None, "") else 42.0)
+            _yi, _xi = np.nonzero(_mask == _nl)
+            _ys = _yi * _stride
+            _xs = _xi * _stride
+            if _ys.size > 0:
+                ax.scatter(X[_ys, _xs], Y[_ys, _xs],
+                           marker=_mkr, s=_ssz, c=_ncol,
+                           linewidths=0.4, edgecolors="k", alpha=0.95, zorder=3)
+    # 图例色块颜色必须与盆图 colormap 一致: 标签 k 的颜色恒为 palette[k]。
+    # 不能直接取 colors[k]: colors 长度由 basin.max()+1 决定(只含网格里
+    # 实际出现的标签), 当某个平衡点未吸引到任何网格点(如 E3/E4 全空)时
+    # colors 会短于 n_eq, 索引越界 -> IndexError: list index out of range。
+    def _legend_color(k):
+        return palette[k % len(palette)]
+    entries = []                       # [(label, color, marker, size), ...]
+    _custom = info.get("eq_labels")     # 用户输入图例字母(list[str] 或 None); 空 -> 系统默认
+    _actual = bool(info.get("legend_actual", False))
+    if n_eq == 0:
+        _c0, _m0, _s0 = _style_of(0)
+        entries.append(("未收敛", _c0, _m0, _s0))
+    else:
+        if _actual:
+            # 仅列出盆域中实际出现的平衡点标签(空盆域者不进图例)
+            _eq_labels = [k for k in range(n_eq) if k in _present]
+        else:
+            _eq_labels = list(range(n_eq))   # 按平衡点清单全列
+        for k in _eq_labels:
+            # 顺序套用: 输入第 k 个字母 -> E{k}; 未输入则回退系统默认 E{k}
+            _lab = _custom[k] if (_custom and k < len(_custom)) else f"E{k}"
+            _col, _mk, _sz = _style_of(k)
+            entries.append((_lab, _col, _mk, _sz))
+        if has_outside:
+            # "标签外"取输入列表末位(若有), 否则系统默认 "outside"; 固定符号
+            _olab = (_custom[n_eq] if (_custom and len(_custom) > n_eq)
+                     else "outside")
+            _ocol, _omk, _osz = _style_of(_n_style - 1)
+            _ocol = outside_color                    # 与底图灰区一致(自定义或默认灰)
+            entries.append((_olab, _ocol, _omk, _osz))
+    # 新增两类图例(方案 A 固定槽位): 极限环(6)/混沌(7)。
+    # 默认英文标签(图例体系 E0/outside 亦为英文, 且中文字体缺字会渲染成 tofu);
+    # 颜色/符号与叠加层同源(样式面板行 6/7 自定义优先, 留空回退 palette 槽位色);
+    # legend_actual 打开时仅列出盆域中实际出现的类别。
+    for _nl, _nmk, _ndef in ((lim_lab, "^", "limit cycle"),
+                             (chaos_lab, "X", "chaos")):
+        if not (_classify and isinstance(_nl, int)):
+            continue
+        if _actual and _nl not in _present:
+            continue
+        _sd = _neq_slot_style(_nl)
+        _lcol = _sd.get("color") or palette[_nl % len(palette)]
+        _lmk = _sd.get("marker") or _nmk
+        _lsz = (float(_sd["size"])
+                if _sd.get("size") not in (None, "") else 6.0)
+        entries.append((_ndef, _lcol, _lmk, _lsz))
+    if entries and st.legend_loc is not None:
+        ecol = "#000000" if not _is_dark(st.background) else "#ffffff"
+        from matplotlib.lines import Line2D
+        handles = [Line2D([0], [0], marker=mk, color="none",
+                          markerfacecolor=c, markeredgecolor="k",
+                          markersize=float(sz) * 2.2, linestyle="None",
+                          linewidth=0)
+                   for lab, c, mk, sz in entries]
+        leg_labels = [lab for lab, *_ in entries]
+        loc = st.legend_loc
+        outside = isinstance(loc, str) and "bbox" in loc
+        _need_top = False          # 框内顶部: 需按图例实际高度上扩 y 轴
+        # 框外/框内顶部: 条目<=4 一行横排, >=5 两行横排; 右侧竖排单列
+        if outside and "右侧" in st.legend_pos:
+            ncol = 1                      # 右侧: 竖排单列
+        elif len(entries) <= 4:
+            ncol = len(entries)           # 条目<=4: 一行横排
+        else:
+            ncol = (len(entries) + 1) // 2  # 条目>=5: 两行横排
+        leg_kw = dict(loc=loc, ncol=ncol, fontsize=st.legend_size,
+                      handlelength=1.2, handleheight=1.0, handletextpad=0.6)
+        fs = LEGEND_FRAMES.get(getattr(st, "legend_frame", "无"), None)
+        leg_kw["frameon"] = bool(fs)   # 跟随「图例边框」: 无 -> 不画框
+        if outside:
+            # 框外: 图例钉在坐标框**外侧**(紧贴框顶/框右)。
+            # ⚠ 锚点必须用 ax.transAxes(坐标框坐标)而非 fig.transFigure(图幅坐标):
+            #   图幅比例是写死的(0.86), 而坐标框顶实际在 0.88 —— 图例会向下
+            #   长出一截压进框内, 遮住数据(用户截图即此现象)。
+            #   用 transAxes 后, 锚点永远贴着坐标框边缘, tight_layout 重排后也不失效。
+            fig._outside_legend_space = st.legend_pos   # 供 finish 预留空间
+            leg_kw["bbox_transform"] = ax.transAxes
+            leg_kw["borderaxespad"] = 0.0
+            if "顶部" in st.legend_pos:
+                leg_kw["loc"] = "lower center"
+                leg_kw["bbox_to_anchor"] = (0.5, 1.0)
+            elif "右侧" in st.legend_pos:
+                leg_kw["loc"] = "center left"
+                leg_kw["bbox_to_anchor"] = (1.0, 0.5)
+            else:
+                leg_kw["loc"] = "lower center"
+                leg_kw["bbox_to_anchor"] = (0.5, 1.0)
+        elif "顶部" in st.legend_pos:
+            # 框内顶部: 图例横排压在坐标框顶部内侧的空白带里。
+            # 所需空白带高度取决于图例**实际渲染高度**(行数 x 字号),
+            # 固定比例(如 0.10) 在两行/三行图例时不够, 第二行会压住数据。
+            # 这里先按经验比例占位, 待图例建好、量出真实高度后再精确修正。
+            _need_top = True
+        try:
+            leg = ax.legend(handles, leg_labels, **leg_kw)
+        except Exception:
+            leg = ax.legend(handles, leg_labels, loc="best",
+                           fontsize=st.legend_size, ncol=ncol,
+                           handlelength=1.2, handleheight=1.0)
+        if _need_top:
+            # 按图例实际尺寸**解析求解**需要上扩多少 y 轴, 保证整块图例
+            # (含全部行 + borderaxespad 边距) 都落在数据上方的空白带里。
+            # 为什么不能用固定比例: 两行图例约占坐标框高 16.4%、三行约 23.9%,
+            # 固定 0.10 在两行时不够, 第二行会压住盆域数据(用户截图即此现象)。
+            # 为什么不用"占位后再修正": 图例 bbox 只跟坐标框位置有关、与 ylim 无关,
+            # 故一次解析求解即可, 无需迭代。
+            try:
+                _r = fig._get_renderer()
+                _lb = leg.get_window_extent(_r)
+                _ab = ax.get_window_extent(renderer=_r)
+                # 统一换算成 point, 使结果与 dpi/图幅尺寸无关
+                _k = 72.0 / fig.dpi
+                _A = _ab.height * _k            # 坐标框高(pt)
+                _H = _lb.height * _k            # 图例高(pt)
+                # borderaxespad(默认 0.5 x 字号) + 2pt 余量, 防图例贴住数据顶边
+                _M = 0.5 * float(st.legend_size) + 2.0
+                _y0, _y1 = ax.get_ylim()
+                _vtop = float(np.max(Y))        # 数据实际顶界
+                _den = _A - _H - _M
+                if (_den > 0 and np.isfinite(_y0) and np.isfinite(_y1)
+                        and _y1 > _y0 and _vtop > _y0):
+                    # 条件: 图例底边(像素) >= 数据顶边(像素), 解得所需数据范围
+                    _y1_new = _y0 + (_vtop - _y0) * _A / _den
+                    ax.set_ylim(_y0, max(_y1_new, _y1))
+            except Exception:
+                # 量测失败(如无可用 renderer): 退回经验值
+                y0, y1 = ax.get_ylim()
+                if np.isfinite(y0) and np.isfinite(y1) and y1 > y0:
+                    ax.set_ylim(y0, y1 + 0.20 * (y1 - y0))
+        if outside:
+            # 框外图例: 图例画在坐标框外, 必须在**图幅**上预留出它的空间,
+            # 否则会被图幅边缘裁掉。
+            # ⚠ 不能只依赖 finish() 里的 subplots_adjust: GUI 的存图路径走
+            #   fig.savefig 直存(不调 finish), 那里预留不生效 -> 这里自行预留。
+            # ⚠ 顺序要点: 图例锚在 ax.transAxes 的框顶, 坐标框一动它就跟着动;
+            #   故必须**先按图例实际高度把坐标框下移留出空间**, 图例才落在留白处。
+            try:
+                _r = fig._get_renderer()
+                _lb = leg.get_window_extent(_r)
+                _fw, _fh = fig.get_size_inches() * fig.dpi
+                if "顶部" in st.legend_pos:
+                    # 图例高度(px) -> 图幅比例, 坐标框顶下移这么多
+                    _leg_h = _lb.y1 - _lb.y0
+                    _sp = fig.subplotpars
+                    _new_top = _sp.top - (_leg_h + 6.0) / _fh
+                    fig.subplots_adjust(top=min(_sp.top, max(0.30, _new_top)))
+                    # ⚠ 标题默认贴在坐标框顶边上方, 与框外图例**必然重叠**
+                    #   (实测: 图例 y 150~178, 标题 y 155~169 完全压住)。
+                    #   标题改用 figure 级 suptitle: 其位置按**图幅**定位,
+                    #   不受 tight_layout 重排坐标框的影响, 存图/画布两条路径一致。
+                    _t = ax.get_title()
+                    if _t:
+                        ax.set_title("")
+                        try:
+                            _fig_h_px = _fh
+                            _leg_top = _lb.y1 + 6.0
+                            _sup_y = min(0.985, (_leg_top + 16.0) / _fig_h_px)
+                            fig.suptitle(_t, y=_sup_y, fontsize=st.title_size)
+                        except Exception:
+                            pass
+                elif "右侧" in st.legend_pos:
+                    _leg_w = _lb.x1 - _lb.x0
+                    _sp = fig.subplotpars
+                    _new_right = _sp.right - (_leg_w + 6.0) / _fw
+                    fig.subplots_adjust(right=min(_sp.right, max(0.30, _new_right)))
+            except Exception:
+                pass
+        if fs is not None:
+            try:
+                frm = leg.get_frame()
+                if frm is not None:
+                    frm.set_linestyle(fs[0]); frm.set_linewidth(fs[1])
+                    frm.set_edgecolor("#dddddd" if _is_dark(st.background) else "black")
+            except Exception:
+                pass
+        if leg_kw.get("frameon"):
+            try:
+                leg.get_frame().set_alpha(0.85)   # 半透明底板, 压住图区也能看清
+            except Exception:
+                pass
+    return [(f"吸引子盆 {pv[0]}-{pv[1]}", fig)]
 
 def plot_parameter_plane(V1, V2, Z, info, size=FIG_INCH1, style=None):
     """参数平面: LE1 用发散色标(0 为黑等值线); record 用顺序色标

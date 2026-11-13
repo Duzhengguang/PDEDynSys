@@ -573,7 +573,8 @@ def analyze_transitions(scan, system, ic, t_trans=500.0, t_win=1500.0,
 
         out.append({"skip": True, "rough": b["at"],
                     "from_n": b["from_n"], "to_n": b["to_n"],
-                      "reason": "起点不是周期轨也不是不动点，无法处理"})
+                    "reason": "起点不是周期轨也不是不动点"
+                              f"（{bifscan.label(b['from_n'])}），无法处理"})
     return out
 
 

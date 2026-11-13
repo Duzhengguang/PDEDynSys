@@ -67,3 +67,20 @@ env/
 # ---- 文档截图（用户手册 / 帮助页引用）必须入库 ----
 !dynanasys/screenshots/
 !dynanasys/screenshots/*.png
+
+# ---- 提交前快照 / 历史备份目录（不入库） ----
+_bak*/
+_snap_*/
+**/_bak*/
+**/_snap_*/
+
+# ---- 临时诊断脚本 / 文档改写备份 ----
+*.bak_*
+*.py.bak
+_t3.py
+_vex.py
+_test_leconv.py
+vb5.py
+
+# ---- 二进制文档源（已有 md / html 版本入库） ----
+*.docx

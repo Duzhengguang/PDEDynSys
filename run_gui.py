@@ -49,6 +49,25 @@ from dynanasys.runner import export_trajectory_csv, export_poincare_csv, \
     export_lyapunov_csv
 from dynanasys.engine import CancelToken
 
+
+# ======================================================================
+# v4.22.0「特殊设置」页签用到的常量
+# ======================================================================
+# 初值来源: 「手动填入」= 用「系统定义」页填的初值(默认, 等同旧行为)
+IC_SOURCES = ["手动填入", "随机生成", "预设·正方形四角", "预设·圆周四点",
+              "预设·八点组合"]
+# 停止方式: 「无」= 不设特殊停止规则, 改用「只画时间区间」的起止;
+#           「固定时间终点」与「无」等价(终点固定在时间区间给的值)
+STOP_MODES = ["无", "固定时间终点", "按周期数", "收敛即停", "相邻穿越间隔"]
+# 预设初值组(2 维; 高维时其余分量补 0)
+IC_PRESETS = {
+    "预设·正方形四角": [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)],
+    "预设·圆周四点": [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)],
+    "预设·八点组合": [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0),
+                      (1.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0)],
+}
+
+
 APP_TITLE = "DynAnaSys · PDEDynSys"
 APP_NAME = "PDEDynSys"             # 本版产品线名 (DynAnaSys 系列 · 偏微分方程动力系统)
 # 版本号单一来源: 直接取包内 __version__, 避免两处各改一次而不同步
@@ -235,9 +254,12 @@ class App(tk.Tk):
         self._build_bifurcation_tab(nb)  # 周期性分析页 (v3.5.0 新增, 位于「稳定性分析」之后)
         self._build_ext_tab(nb)
         self._build_complexity_tab(nb)   # v3.6: 复杂性分析(置于「绘图设置」之前)
+        self._build_lyapcoeff_tab(nb)    # 第一 Lyapunov 系数 (Hopf 超/亚临界判定)
         self._build_codim_tab(nb)        # 余维分岔 (Tier A, 路线图)
         self._build_homoclinic_tab(nb)   # 同宿 / 异宿轨检测 (Tier B, 路线图)
+        self._build_conservative_tab(nb)  # 守恒系统 (混沌海 + KAM 岛屿 / 守恒性校验)
         self._build_style_tab(nb)
+        self._build_special_tab(nb)    # 特殊设置 (v4.22.0, 置于「绘图设置」之后)
         self._build_pyconsole_tab(nb)    # 通用计算 (Python, 置于「绘图设置」之后)
 
         right = ttk.Frame(paned)
@@ -583,6 +605,25 @@ class App(tk.Tk):
                      values=_pl.COMMON_COLORS).grid(row=8, column=1,
                                                     sticky=tk.W)
         self._grid_row(pf, 9, "大小:", "pc_size", None, "", width=8)
+        # 初值点2 的散点样式 (v1.6.x 新增): 只作用于多初值时的第 2 组曲线,
+        # 且仅手动填写(非空)时生效; 三项都留空 = 沿用初值点1/内置默认
+        ttk.Label(pf, text="点型2:").grid(row=7, column=2, sticky=tk.W,
+                                          padx=(10, 0), pady=2)
+        self.pc_marker2_var = tk.StringVar(value="")   # 留空 = 同初值点1
+        ttk.Combobox(pf, textvariable=self.pc_marker2_var, width=10,
+                     values=list(_pl.SCATTER_MARKERS)).grid(
+            row=7, column=3, sticky=tk.W)
+        ttk.Label(pf, text="颜色2:").grid(row=8, column=2, sticky=tk.W,
+                                          padx=(10, 0), pady=2)
+        self.pc_color2_var = tk.StringVar(value="")    # 留空 = 跟随配色方案
+        ttk.Combobox(pf, textvariable=self.pc_color2_var, width=10,
+                     values=_pl.COMMON_COLORS).grid(row=8, column=3,
+                                                    sticky=tk.W)
+        ttk.Label(pf, text="大小2:").grid(row=9, column=2, sticky=tk.W,
+                                          padx=(10, 0), pady=2)
+        self.pc_size2_var = tk.StringVar(value="")     # 留空 = 内置默认
+        ttk.Entry(pf, textvariable=self.pc_size2_var, width=8).grid(
+            row=9, column=3, sticky=tk.W)
         ttk.Label(pf, text="(颜色留空=跟随配色方案, 大小留空=内置默认)",
                   foreground="#666").grid(row=10, column=0, columnspan=2,
                                           sticky=tk.W, pady=(2, 0))
@@ -823,8 +864,60 @@ class App(tk.Tk):
                        second_default="60")
         self._grid_row(bn, 5, "步长 dt:", "basin_dt", None, "0.005", width=8)
         ttk.Label(bn, foreground="#666",
-                  text="终态归属最近平衡点; 未收敛者归为『标签外』(多为周期/混沌吸引子)").grid(
+                  text="终态归属最近平衡点; 分类开启时未收敛者按末态窗口细分为极限环/混沌").grid(
             row=6, column=0, columnspan=4, sticky=tk.W)
+        self.basin_classify_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(bn, text="非平衡点分类(极限环/混沌)",
+                        variable=self.basin_classify_var).grid(
+            row=7, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
+        self._grid_row(bn, 8, "末态窗口步数,步距:", "basin_win", None, "1000", width=6,
+                       second_label=",", second_key="basin_wstride",
+                       second_default="4")
+        self.basin_legend_actual_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(bn, text="图例只列实际出现的平衡点",
+                        variable=self.basin_legend_actual_var).grid(
+            row=9, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
+        self._grid_row(bn, 10, "图例字母(逗号分隔):", "basin_labels", None, "", width=22)
+
+        # ---- 平衡点/类别样式(颜色/符号/大小); 留空 = 系统默认 ----
+        # 槽位(方案A 固定): 0-5=平衡点 E0-E5, 6=极限环, 7=混沌, 8=outside;
+        # 留空时极限环/混沌回退 palette 槽位色(#ff00ff/#8c8c8c)。
+        # 双列布局: E0-E4 左列, E5/极限环/混沌/outside 右列(防面板超高)。
+        bf = ttk.LabelFrame(bn, text="平衡点/类别样式（留空=系统默认）")
+        bf.grid(row=11, column=0, columnspan=4, sticky="we", pady=(4, 0))
+        for _c, _t in ((0, "类别"), (1, "颜色"), (2, "符号"), (3, "大小"),
+                       (4, "类别"), (5, "颜色"), (6, "符号"), (7, "大小")):
+            ttk.Label(bf, text=_t).grid(row=0, column=_c, sticky=tk.W,
+                                        padx=(14, 2) if _c == 4 else 2)
+        from dynanasys import plotting as _pl_bf
+        _slot_names = ([f"E{k}" for k in range(6)]
+                       + ["limit cycle", "chaos", "outside"])
+        self.basin_eq_style_vars = []
+        for _k, _nm in enumerate(_slot_names):
+            _row = 1 + (_k if _k < 5 else _k - 5)
+            _c0 = 0 if _k < 5 else 4
+            ttk.Label(bf, text=_nm).grid(row=_row, column=_c0, sticky=tk.W, padx=2)
+            _cv = tk.StringVar(value="")
+            ttk.Combobox(bf, textvariable=_cv, width=7,
+                         values=_pl_bf.COMMON_COLORS).grid(row=_row, column=_c0 + 1, sticky=tk.W, pady=1)
+            _mv = tk.StringVar(value="")
+            ttk.Combobox(bf, textvariable=_mv, width=7,
+                         values=list(_pl_bf.SCATTER_MARKERS)).grid(row=_row, column=_c0 + 2, sticky=tk.W, pady=1)
+            _sv = tk.StringVar(value="")
+            ttk.Entry(bf, textvariable=_sv, width=4).grid(row=_row, column=_c0 + 3, sticky=tk.W, pady=1)
+            self.basin_eq_style_vars.append((_cv, _mv, _sv))
+
+        # 标签外(outside): 始终放最后一行
+        ttk.Label(bf, text="outside").grid(row=1 + 8, column=0, sticky=tk.W, padx=2)
+        _cv = tk.StringVar(value="")
+        ttk.Combobox(bf, textvariable=_cv, width=9,
+                     values=_pl_bf.COMMON_COLORS).grid(row=1 + 8, column=1, sticky=tk.W, pady=1)
+        _mv = tk.StringVar(value="")
+        ttk.Combobox(bf, textvariable=_mv, width=9,
+                     values=list(_pl_bf.SCATTER_MARKERS)).grid(row=1 + 8, column=2, sticky=tk.W, pady=1)
+        _sv = tk.StringVar(value="")
+        ttk.Entry(bf, textvariable=_sv, width=5).grid(row=1 + 8, column=3, sticky=tk.W, pady=1)
+        self.basin_eq_style_vars.append((_cv, _mv, _sv))
 
         # ---------- 双参数扫描 (左列, 功率谱下方) ----------
         sc = ttk.LabelFrame(col_l, text="双参数扫描 (参数平面)")
@@ -908,8 +1001,21 @@ class App(tk.Tk):
                   text="可随『运行分析』一起算, 也可在本页单独运行。",
                   foreground="#555").pack(anchor=tk.W, pady=(0, 6))
 
+        # ---------- 两栏布局 ----------
+        # 左栏: 数据源 / 积分采样设置 / 指标勾选
+        # 右栏: 嵌入参数 / 参数扫描 / 混沌量化补强(B8)
+        # (原先所有窗体竖排在左栏, 控件一多页面就拉得很长, 而右侧一直空着)
+        body = ttk.Frame(f)
+        body.pack(fill=tk.X)
+        body.columnconfigure(0, weight=2)
+        body.columnconfigure(1, weight=3)
+        leftcol = ttk.Frame(body)
+        leftcol.grid(row=0, column=0, sticky="nsew")
+        rightcol = ttk.Frame(body)
+        rightcol.grid(row=0, column=1, sticky="nsew")
+
         # ---------- 数据源 ----------
-        src = ttk.LabelFrame(f, text="数据源")
+        src = ttk.LabelFrame(leftcol, text="数据源")
         src.pack(fill=tk.X, pady=(0, 6))
         self._grid_row(src, 0, "数据源:", "cx_source",
                        ["变量 x(t)", "庞加莱返回映射"], "变量 x(t)", width=16)
@@ -931,7 +1037,7 @@ class App(tk.Tk):
         self._grid_row(pset, 2, "符号轴 axis:", "cx_sym_axis", None, "0", width=6)
 
         # ---------- 积分设置 ----------
-        integ = ttk.LabelFrame(f, text="积分 / 采样设置")
+        integ = ttk.LabelFrame(leftcol, text="积分 / 采样设置")
         integ.pack(fill=tk.X, pady=(0, 6))
         self._grid_row(integ, 0, "瞬态时长:", "cx_ttrans", None, "50",
                        width=8, second_label="采样时长:",
@@ -939,7 +1045,7 @@ class App(tk.Tk):
         self._grid_row(integ, 1, "步长 dt:", "cx_dt", None, "0.005", width=8)
 
         # ---------- 嵌入参数 ----------
-        emb = ttk.LabelFrame(f, text="嵌入参数 (仅信息论族)")
+        emb = ttk.LabelFrame(rightcol, text="嵌入参数 (仅信息论族)")
         emb.pack(fill=tk.X, pady=(0, 6))
         self.cx_auto = tk.BooleanVar(value=False)
         ttk.Checkbutton(emb, text="自动选取 m/τ (互信息+假近邻)",
@@ -952,7 +1058,7 @@ class App(tk.Tk):
                        "cx_r", None, "", width=10)
 
         # ---------- 指标 ----------
-        met = ttk.LabelFrame(f, text="指标 (勾选要计算的项)")
+        met = ttk.LabelFrame(leftcol, text="指标 (勾选要计算的项)")
         met.pack(fill=tk.X, pady=(0, 6))
         self.cx_shannon = tk.BooleanVar(value=True)
         self.cx_pe = tk.BooleanVar(value=True)
@@ -973,7 +1079,7 @@ class App(tk.Tk):
                 row=j // 4, column=j % 4, sticky=tk.W, padx=(0, 12))
 
         # ---------- 参数扫描 ----------
-        scf = ttk.LabelFrame(f, text="参数扫描 (可选, 画 指标-参数 曲线)")
+        scf = ttk.LabelFrame(rightcol, text="参数扫描 (可选, 画 指标-参数 曲线)")
         scf.pack(fill=tk.X, pady=(0, 6))
         self.cx_scan = tk.BooleanVar(value=False)
         ttk.Checkbutton(scf, text="启用参数扫描",
@@ -993,7 +1099,8 @@ class App(tk.Tk):
                        second_key="cx_scan_n", second_default="40")
 
         # ---------- 混沌量化补强 (B8) ----------
-        b8 = ttk.LabelFrame(f, text="混沌量化补强 (B8): 关联维 D₂ / 0-1 混沌检验 / 替代数据")
+        b8 = ttk.LabelFrame(rightcol,
+                            text="混沌量化补强 (B8): 关联维 D₂ / 0-1 混沌检验 / 替代数据")
         b8.pack(fill=tk.X, pady=(0, 6))
         self._grid_row(b8, 0, "关联维 m_max:", "cx_d2_mmax", None, "12", width=6,
                        second_label="替代数据 n_sur:",
@@ -1411,6 +1518,715 @@ class App(tk.Tk):
         self.cx_result.configure(state=tk.DISABLED)
 
     # ==================================================================
+    # 第一 Lyapunov 系数 (Hopf 超临界 / 亚临界判定)
+    # ==================================================================
+    def _build_lyapcoeff_tab(self, nb):
+        """第一 Lyapunov 系数页: 判 Hopf 分岔的超临界(l1<0)/亚临界(l1>0)
+
+        两种模式:
+          A. 自动定位 Hopf —— 输入扫描参数名 + 区间 + 平衡点初值, 自动 locate_hopf
+                          后再算 l1 (sympy 解析导数, 失败回退有限差分)
+          B. 手动给点     —— 直接给 Hopf 点参数值 + 平衡点 x0, 算 l1
+        """
+        f = ttk.Frame(nb, padding=8)
+        nb.add(f, text="稳定性与分岔")
+        ttk.Label(f,
+                  text="稳定性与分岔: ① Hopf 第一 Lyapunov 系数 l1 判定超临界"
+                       "(l1<0, 稳定极限环)或亚临界(l1>0); ② 特征值谱扫描——平衡点"
+                       "特征值随参数, 判据 Re(λ)=0; ③ 乘子追踪——周期轨道 Floquet "
+                       "乘子随参数, 判据 |λ|=1; ④ 盆地测度扫描——参数轴逐点撒随机"
+                       "初值统计各吸引子盆地占比 S_B(p), 盆地突变即危机候选。",
+                  foreground="#555", wraplength=720,
+                  justify=tk.LEFT).pack(anchor=tk.W)
+
+        # ---------- 模式选择 ----------
+        self.lyc_mode = tk.StringVar(value="auto")
+        modemap = ttk.Frame(f)
+        modemap.pack(anchor=tk.W, pady=(4, 6))
+        ttk.Radiobutton(modemap, text="自动定位 Hopf", variable=self.lyc_mode,
+                        value="auto",
+                        command=self._lyc_update_mode).pack(side=tk.LEFT,
+                                                            padx=(0, 12))
+        ttk.Radiobutton(modemap, text="手动给点", variable=self.lyc_mode,
+                        value="manual",
+                        command=self._lyc_update_mode).pack(side=tk.LEFT)
+        ttk.Radiobutton(modemap, text="特征值谱扫描", variable=self.lyc_mode,
+                        value="spectrum",
+                        command=self._lyc_update_mode).pack(side=tk.LEFT,
+                                                            padx=(12, 0))
+        ttk.Radiobutton(modemap, text="乘子追踪 (Floquet)", variable=self.lyc_mode,
+                        value="floquet",
+                        command=self._lyc_update_mode).pack(side=tk.LEFT,
+                                                            padx=(12, 0))
+        ttk.Radiobutton(modemap, text="盆地测度扫描 (S_B)",
+                        variable=self.lyc_mode, value="basinstab",
+                        command=self._lyc_update_mode).pack(side=tk.LEFT,
+                                                            padx=(12, 0))
+
+        # ---------- 公共: 求导方式 + 参数名 ----------
+        common = ttk.LabelFrame(f, text="公共设置")
+        common.pack(fill=tk.X, pady=(0, 6))
+        self._grid_row(common, 0, "扫描参数名:", "lyc_pname", None, "a", width=10)
+        # 第二组: 导数求法下拉 (手动放在第 2/3 列, 避免与 _grid_row 的 Entry 重叠)
+        ttk.Label(common, text="导数求法:").grid(row=0, column=2, sticky=tk.W,
+                                             padx=(10, 0))
+        self.lyc_method_var = tk.StringVar(value="sympy 解析 (优先)")
+        cb = ttk.Combobox(common, textvariable=self.lyc_method_var,
+                          values=["sympy 解析 (优先)", "有限差分 (回退)"],
+                          width=18, state="readonly")
+        cb.grid(row=0, column=3, sticky=tk.W)
+        setattr(self, "lyc_method_cb", cb)
+
+        # ---------- 自动定位子区 ----------
+        self.lyc_auto_f = ttk.LabelFrame(f, text="自动定位 Hopf (模式A)")
+        self.lyc_auto_f.pack(fill=tk.X, pady=(0, 6))
+        self._grid_row(self.lyc_auto_f, 0, "区间 起,止:", "lyc_pa_pb",
+                       None, "2,3", width=14,
+                       second_label="平衡点初值 x0(逗号分隔):",
+                       second_key="lyc_xguess", second_default="0,0,0")
+        ttk.Label(self.lyc_auto_f,
+                  text="如 0.1,0.2,0.3 共 dim 个; 留空则用初始条件积分末端作初值",
+                  foreground="#666").grid(row=1, column=0, columnspan=4,
+                                         sticky=tk.W)
+        ttk.Label(self.lyc_auto_f,
+                  text="谱点数:").grid(row=2, column=0, sticky=tk.W)
+        self.lyc_l1spec_n_var = tk.StringVar(value="41")
+        ttk.Entry(self.lyc_auto_f, textvariable=self.lyc_l1spec_n_var,
+                  width=8).grid(row=2, column=1, sticky=tk.W)
+        self.lyc_l1spec_btn = ttk.Button(
+            self.lyc_auto_f, text="计算 l1 谱", width=12,
+            command=self.on_l1spec_run)
+        self.lyc_l1spec_btn.grid(row=2, column=2, columnspan=2,
+                                 sticky=tk.W, padx=(10, 0))
+        ttk.Label(self.lyc_auto_f,
+                  text="l1 谱: 沿平衡点分支延拓 l1(p), 过零+Re λ 变号处标 Hopf; "
+                       "共用上方区间/初值/求导设置",
+                  foreground="#666").grid(row=3, column=0, columnspan=4,
+                                         sticky=tk.W)
+
+        # ---------- 手动给点子区 ----------
+        self.lyc_manual_f = ttk.LabelFrame(f, text="手动给点 (模式B)")
+        self.lyc_manual_f.pack(fill=tk.X, pady=(0, 6))
+        self._grid_row(self.lyc_manual_f, 0, "Hopf 点参数值:", "lyc_pval",
+                       None, "2.5", width=12,
+                       second_label="平衡点 x0(逗号分隔):",
+                       second_key="lyc_x0", second_default="0,0,0")
+        ttk.Label(self.lyc_manual_f,
+                  text="x0 共 dim 个, 如 0.1,0.2,0.3",
+                  foreground="#666").grid(row=1, column=0, columnspan=4,
+                                         sticky=tk.W)
+
+        # ---------- 特征值谱扫描子区 ----------
+        self.lyc_spec_f = ttk.LabelFrame(f, text="平衡点特征值谱扫描 (模式C)")
+        self.lyc_spec_f.pack(fill=tk.X, pady=(0, 6))
+        self._grid_row(self.lyc_spec_f, 0, "区间 起,止:", "lyc_spec_pa_pb",
+                       None, "2,3", width=14,
+                       second_label="步数:",
+                       second_key="lyc_spec_n", second_default="200")
+        ttk.Label(self.lyc_spec_f,
+                  text="平衡点初值 x0:").grid(row=1, column=0, sticky=tk.W)
+        self.lyc_spec_xg_var = tk.StringVar(value="")
+        ttk.Entry(self.lyc_spec_f, textvariable=self.lyc_spec_xg_var,
+                  width=26).grid(row=1, column=1, columnspan=3, sticky=tk.W)
+        ttk.Label(self.lyc_spec_f,
+                  text="如 0,0,0; 2.1,0.3,1 —— 每组分号隔开, 从该初值沿参数 "
+                       "Newton 追踪一支, 要几支给几支; 留空=自动求全部",
+                  foreground="#666").grid(row=2, column=0, columnspan=4,
+                                         sticky=tk.W)
+
+        # ---- λ 曲线样式 (默认=按分支配色 + λ1/2/3 实/虚/点线) ----
+        style_f = ttk.LabelFrame(self.lyc_spec_f, text="λ 曲线样式 (默认走默认值)")
+        style_f.grid(row=3, column=0, columnspan=4, sticky=tk.W, padx=4,
+                     pady=(2, 0))
+        self.lyc_spec_colors = []
+        self.lyc_spec_lss = []
+        _color_opts = ["默认", "红", "蓝", "绿", "黑", "品红", "青",
+                       "橙", "灰"]
+        _ls_opts = ["默认", "实线", "虚线", "点线", "点划线"]
+        self._lyc_spec_cmap = {"红": "red", "蓝": "blue", "绿": "green",
+                               "黑": "black", "品红": "magenta",
+                               "青": "cyan", "橙": "orange", "灰": "gray"}
+        self._lyc_spec_lsmap = {"实线": "-", "虚线": "--", "点线": ":",
+                                "点划线": "-."}
+        for i, nm in enumerate((r"λ₁", r"λ₂", r"λ₃")):
+            ttk.Label(style_f, text=nm + ":").grid(row=i, column=0,
+                                                   sticky=tk.W,
+                                                   padx=(2, 2))
+            cv = tk.StringVar(value="默认")
+            self.lyc_spec_colors.append(cv)
+            ttk.Combobox(style_f, textvariable=cv, values=_color_opts,
+                         width=7, state="readonly").grid(row=i, column=1)
+            ttk.Label(style_f, text="线型:").grid(row=i, column=2,
+                                                 sticky=tk.W, padx=(8, 2))
+            lv = tk.StringVar(value="默认")
+            self.lyc_spec_lss.append(lv)
+            ttk.Combobox(style_f, textvariable=lv, values=_ls_opts,
+                         width=7, state="readonly").grid(row=i, column=3)
+
+        # ---------- 乘子追踪子区 ----------
+        self.lyc_floq_f = ttk.LabelFrame(f, text="周期轨道乘子追踪 (模式D)")
+        self.lyc_floq_f.pack(fill=tk.X, pady=(0, 6))
+        self._grid_row(self.lyc_floq_f, 0, "区间 起,止:", "lyc_floq_pa_pb",
+                       None, "14", width=14,
+                       second_label="步数:",
+                       second_key="lyc_floq_n", second_default="30")
+        ttk.Label(self.lyc_floq_f,
+                  text="截面轴:").grid(row=1, column=0, sticky=tk.W)
+        self.lyc_floq_pv_var = tk.StringVar(value="")
+        ttk.Entry(self.lyc_floq_f, textvariable=self.lyc_floq_pv_var,
+                  width=8).grid(row=1, column=1, sticky=tk.W)
+        ttk.Label(self.lyc_floq_f,
+                  text="截面值:").grid(row=1, column=2, sticky=tk.W,
+                                       padx=(10, 0))
+        self.lyc_floq_lvl_var = tk.StringVar(value="0")
+        ttk.Entry(self.lyc_floq_f, textvariable=self.lyc_floq_lvl_var,
+                  width=8).grid(row=1, column=3, sticky=tk.W)
+        ttk.Label(self.lyc_floq_f,
+                  text="方向:").grid(row=1, column=4, sticky=tk.W,
+                                     padx=(10, 0))
+        self.lyc_floq_dir_var = tk.StringVar(value="上行 (up)")
+        ttk.Combobox(self.lyc_floq_f, textvariable=self.lyc_floq_dir_var,
+                     values=["上行 (up)", "下行 (down)", "双向 (both)"],
+                     width=10, state="readonly").grid(row=1, column=5,
+                                                      sticky=tk.W)
+        ttk.Label(self.lyc_floq_f,
+                  text="轨道初值 x0:").grid(row=2, column=0, sticky=tk.W)
+        self.lyc_floq_x0_var = tk.StringVar(value="")
+        ttk.Entry(self.lyc_floq_f, textvariable=self.lyc_floq_x0_var,
+                  width=26).grid(row=2, column=1, columnspan=3, sticky=tk.W)
+        ttk.Label(self.lyc_floq_f,
+                  text="步长 dt:").grid(row=2, column=4, sticky=tk.W,
+                                        padx=(10, 0))
+        self.lyc_floq_dt_var = tk.StringVar(value="0.01")
+        ttk.Entry(self.lyc_floq_f, textvariable=self.lyc_floq_dt_var,
+                  width=8).grid(row=2, column=5, sticky=tk.W)
+        ttk.Label(self.lyc_floq_f,
+                  text="初值留空=自动(先积分收敛取截面落点); 多组初值用分号隔开; "
+                       "截面轴留空=最后一维。周期上限 t_max 见下一行。",
+                  foreground="#666").grid(row=3, column=0, columnspan=6,
+                                          sticky=tk.W)
+        ttk.Label(self.lyc_floq_f,
+                  text="周期上限 t_max:").grid(row=4, column=0, sticky=tk.W)
+        self.lyc_floq_tmax_var = tk.StringVar(value="100")
+        ttk.Entry(self.lyc_floq_f, textvariable=self.lyc_floq_tmax_var,
+                  width=8).grid(row=4, column=1, sticky=tk.W)
+        ttk.Label(self.lyc_floq_f,
+                  text="单次返回时间超过 t_max 判该点失败; 截面值要落在轨道 "
+                       "z 范围内(如 Rossler 用 z=2 而不是 0)",
+                  foreground="#666").grid(row=4, column=2, columnspan=4,
+                                          sticky=tk.W)
+
+        self.lyc_floq_cascade_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(self.lyc_floq_f,
+                        variable=self.lyc_floq_cascade_var,
+                        text="自动追踪倍周期级联 (period-1→2→4→8…)").grid(
+            row=5, column=0, columnspan=3, sticky=tk.W)
+
+        # ---------- 盆地测度扫描子区 (模式E) ----------
+        self.lyc_bs_f = ttk.LabelFrame(f, text="盆地测度扫描 S_B(p) (模式E)")
+        self.lyc_bs_f.pack(fill=tk.X, pady=(0, 6))
+        self._grid_row(self.lyc_bs_f, 0, "区间 起,止:", "lyc_bs_pa_pb",
+                       None, "2,3.6", width=14,
+                       second_label="参数点数:",
+                       second_key="lyc_bs_n", second_default="17")
+        self._grid_row(self.lyc_bs_f, 1, "每点样本数:", "lyc_bs_ns",
+                       None, "300", width=8,
+                       second_label="随机种子:",
+                       second_key="lyc_bs_seed", second_default="0")
+        self._grid_row(self.lyc_bs_f, 2, "采样范围 下,上:", "lyc_bs_box",
+                       None, "-2,2", width=10,
+                       second_label="各维范围(可选):",
+                       second_key="lyc_bs_dims", second_default="")
+        self._grid_row(self.lyc_bs_f, 3, "平面变量(逗号):", "lyc_bs_plane",
+                       None, "", width=8,
+                       second_label="步长 dt:",
+                       second_key="lyc_bs_dt", second_default="0.01")
+        self._grid_row(self.lyc_bs_f, 4, "瞬态/采样时长:", "lyc_bs_ttrans",
+                       None, "20", width=8,
+                       second_label="",
+                       second_key="lyc_bs_tend", second_default="120")
+        self._grid_row(self.lyc_bs_f, 5, "末态窗口步数,步距:", "lyc_bs_win",
+                       None, "1000", width=6,
+                       second_label=",",
+                       second_key="lyc_bs_wstride", second_default="20")
+        self.lyc_bs_classify_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(self.lyc_bs_f, text="非平衡点分类(周期/混沌)",
+                        variable=self.lyc_bs_classify_var).grid(
+            row=6, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
+        ttk.Label(self.lyc_bs_f,
+                  text="每个参数点撒同一批随机初值(各维独立均匀), 统计终态归属: "
+                       "平衡点 E0..(沿参数接续编号)/周期轨 LC1..(按窗口均值分离)/"
+                       "混沌/发散。各维范围留空=统一用采样范围; "
+                       "某维上下界相等=固定该维。",
+                  foreground="#666", wraplength=680,
+                  justify=tk.LEFT).grid(row=7, column=0, columnspan=6,
+                                        sticky=tk.W)
+
+        # ---------- 按钮 ----------
+        bar = ttk.Frame(f)
+        bar.pack(fill=tk.X, pady=(4, 2))
+        self.lyc_bar = bar                     # 模式切换时重挂子区用
+        self.lyc_run_btn = ttk.Button(bar, text="计算 l1", width=14,
+                                      command=self.on_lyapcoeff_run)
+        self.lyc_run_btn.pack(side=tk.LEFT, padx=(0, 6))
+        self.lyc_stop_btn = ttk.Button(bar, text="中止", width=8,
+                                       command=self.on_stop,
+                                       state=tk.DISABLED)
+        self.lyc_stop_btn.pack(side=tk.LEFT)
+
+        # ---------- 结果文本 ----------
+        from tkinter.scrolledtext import ScrolledText
+        self.lyc_result = ScrolledText(f, height=14, font=("Consolas", 10))
+        self.lyc_result.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
+        self.lyc_result.configure(state=tk.DISABLED)
+
+        self._lyc_update_mode()
+
+    # ------------------------------------------------------------------
+    def _lyc_update_mode(self):
+        """按 radiobutton 切换各模式的可见性; 重挂时插在按钮栏之前"""
+        mode = self.lyc_mode.get()
+        frames = {"auto": self.lyc_auto_f, "manual": self.lyc_manual_f,
+                  "spectrum": self.lyc_spec_f, "floquet": self.lyc_floq_f,
+                  "basinstab": self.lyc_bs_f}
+        for key, fr in frames.items():
+            if key == mode:
+                fr.pack(fill=tk.X, pady=(0, 6), before=self.lyc_bar)
+            else:
+                fr.pack_forget()
+        self.lyc_run_btn.configure(
+            text={"spectrum": "计算特征值谱",
+                  "floquet": "计算乘子谱",
+                  "basinstab": "计算盆地测度"}.get(mode, "计算 l1"))
+
+    # ------------------------------------------------------------------
+    def _collect_lyapcoeff_config(self, system=None):
+        """收集第一 Lyapunov 系数页的设置 -> dict; 非法输入返回 None(已弹窗)"""
+        mode = self.lyc_mode.get()
+        pname = self.lyc_pname_var.get().strip()
+        if not pname:
+            messagebox.showerror("设置错误", "请填写扫描参数名")
+            return None
+        mc = self.lyc_method_var.get()
+        method = "sympy" if mc.startswith("sympy") else "finite-diff"
+        cfg = {"mode": mode, "pname": pname, "method": method}
+
+        def parse_vec(s):
+            return [float(t) for t in s.replace(";", ",").split(",") if t.strip()]
+
+        if mode == "auto":
+            try:
+                pa, pb = (float(x) for x in
+                          self.lyc_pa_pb_var.get().split(","))
+            except Exception:
+                messagebox.showerror("设置错误", "区间格式错误 (应为 起,止)")
+                return None
+            if pa == pb:
+                messagebox.showerror("设置错误", "区间起止不能相等")
+                return None
+            cfg["pa"], cfg["pb"] = (pa, pb) if pa < pb else (pb, pa)
+            g = self.lyc_xguess_var.get().strip()
+            if g:
+                try:
+                    cfg["x_guess"] = parse_vec(g)
+                except Exception:
+                    messagebox.showerror(
+                        "设置错误", "平衡点初值格式错误 (逗号分隔数字)")
+                    return None
+            else:
+                cfg["x_guess"] = None     # 用积分末端
+        elif mode == "spectrum":
+            try:
+                pa, pb = (float(x) for x in
+                          self.lyc_spec_pa_pb_var.get().split(","))
+            except Exception:
+                messagebox.showerror("设置错误", "区间格式错误 (应为 起,止)")
+                return None
+            if pa == pb:
+                messagebox.showerror("设置错误", "区间起止不能相等")
+                return None
+            cfg["pa"], cfg["pb"] = (pa, pb) if pa < pb else (pb, pa)
+            try:
+                n = int(self.lyc_spec_n_var.get().strip())
+            except Exception:
+                messagebox.showerror("设置错误", "步数格式错误 (应为整数)")
+                return None
+            if n < 2:
+                messagebox.showerror("设置错误", "步数至少为 2")
+                return None
+            cfg["n"] = n
+            g = self.lyc_spec_xg_var.get().strip()
+            if g:
+                groups = []
+                for part in g.replace("；", ";").split(";"):
+                    if not part.strip():
+                        continue
+                    try:
+                        groups.append(
+                            [float(t) for t in
+                             part.replace("，", ",").split(",")
+                             if t.strip()])
+                    except Exception:
+                        messagebox.showerror(
+                            "设置错误",
+                            "平衡点初值格式错误 (组内逗号分隔, 组间分号)")
+                        return None
+                cfg["x_guesses"] = groups
+            else:
+                cfg["x_guesses"] = None
+            cfg["series_styles"] = [
+                {"color": self._lyc_spec_cmap.get(
+                    self.lyc_spec_colors[i].get()),
+                 "ls": self._lyc_spec_lsmap.get(
+                     self.lyc_spec_lss[i].get())}
+                for i in range(3)]
+        elif mode == "floquet":
+            try:
+                pa, pb = (float(x) for x in
+                          self.lyc_floq_pa_pb_var.get().split(","))
+            except Exception:
+                messagebox.showerror("设置错误", "区间格式错误 (应为 起,止)")
+                return None
+            if pa == pb:
+                messagebox.showerror("设置错误", "区间起止不能相等")
+                return None
+            cfg["pa"], cfg["pb"] = (pa, pb) if pa < pb else (pb, pa)
+            try:
+                n = int(self.lyc_floq_n_var.get().strip())
+            except Exception:
+                messagebox.showerror("设置错误", "步数格式错误 (应为整数)")
+                return None
+            if n < 1:
+                messagebox.showerror("设置错误", "步数至少为 1")
+                return None
+            cfg["n"] = n
+            pv = self.lyc_floq_pv_var.get().strip()
+            cfg["plane_var"] = pv if pv else None
+            try:
+                cfg["plane_val"] = float(self.lyc_floq_lvl_var.get().strip())
+            except Exception:
+                messagebox.showerror("设置错误", "截面值格式错误 (应为数字)")
+                return None
+            dmap = {"上行 (up)": "up", "下行 (down)": "down",
+                    "双向 (both)": "both"}
+            cfg["direction"] = dmap.get(self.lyc_floq_dir_var.get(), "up")
+            g = self.lyc_floq_x0_var.get().strip()
+            if g:
+                groups = []
+                for part in g.replace("；", ";").split(";"):
+                    if not part.strip():
+                        continue
+                    try:
+                        groups.append(
+                            [float(t) for t in
+                             part.replace("，", ",").split(",")
+                             if t.strip()])
+                    except Exception:
+                        messagebox.showerror(
+                            "设置错误",
+                            "轨道初值格式错误 (组内逗号分隔, 组间分号)")
+                        return None
+                cfg["x0"] = groups[0] if len(groups) == 1 else groups
+            else:
+                cfg["x0"] = None
+            try:
+                cfg["dt"] = float(self.lyc_floq_dt_var.get().strip())
+                cfg["t_max"] = float(self.lyc_floq_tmax_var.get().strip())
+            except Exception:
+                messagebox.showerror("设置错误", "步长/周期上限格式错误")
+                return None
+            if cfg["dt"] <= 0 or cfg["t_max"] <= 0:
+                messagebox.showerror("设置错误", "步长/周期上限必须为正")
+                return None
+            cfg["cascade"] = bool(self.lyc_floq_cascade_var.get())
+        elif mode == "basinstab":
+            try:
+                pa, pb = (float(x) for x in
+                          self.lyc_bs_pa_pb_var.get().split(","))
+            except Exception:
+                messagebox.showerror("设置错误", "区间格式错误 (应为 起,止)")
+                return None
+            if pa == pb:
+                messagebox.showerror("设置错误", "区间起止不能相等")
+                return None
+            cfg["pa"], cfg["pb"] = (pa, pb) if pa < pb else (pb, pa)
+            try:
+                cfg["n"] = int(self.lyc_bs_n_var.get().strip())
+                cfg["n_samples"] = int(self.lyc_bs_ns_var.get().strip())
+                cfg["seed"] = int(self.lyc_bs_seed_var.get().strip())
+            except Exception:
+                messagebox.showerror("设置错误",
+                                     "参数点数/样本数/种子格式错误 (应为整数)")
+                return None
+            if cfg["n"] < 2 or cfg["n_samples"] < 2:
+                messagebox.showerror("设置错误", "参数点数与样本数至少为 2")
+                return None
+            dim = system.dim if system is not None else 3
+            try:
+                lo, hi = (float(x) for x in
+                          self.lyc_bs_box_var.get().split(","))
+            except Exception:
+                messagebox.showerror("设置错误", "采样范围格式错误 (应为 下,上)")
+                return None
+            if hi < lo:
+                lo, hi = hi, lo
+            box = [(lo, hi)] * dim
+            g = self.lyc_bs_dims_var.get().strip()
+            if g:
+                try:
+                    v = [float(t) for t in g.replace("，", ",").split(",")
+                         if t.strip()]
+                except Exception:
+                    messagebox.showerror("设置错误",
+                                         "各维范围格式错误 (2×dim 个数字, 逗号分隔)")
+                    return None
+                if len(v) != 2 * dim:
+                    messagebox.showerror(
+                        "设置错误", f"各维范围需 2×dim={2 * dim} 个数字")
+                    return None
+                box = [(min(v[2 * i], v[2 * i + 1]),
+                        max(v[2 * i], v[2 * i + 1])) for i in range(dim)]
+            cfg["box"] = box
+            pv = self.lyc_bs_plane_var.get().strip()
+            if pv:
+                names = [t.strip() for t in pv.replace("，", ",").split(",")
+                         if t.strip()]
+                if system is None or any(n not in system.variables
+                                         for n in names) or len(names) < 2:
+                    messagebox.showerror("设置错误",
+                                         "平面变量应为两个存在的变量名")
+                    return None
+                cfg["plane_vars"] = tuple(system.variables.index(n)
+                                          for n in names[:2])
+            else:
+                cfg["plane_vars"] = (0, 1)
+            try:
+                cfg["dt"] = float(self.lyc_bs_dt_var.get().strip())
+                cfg["t_trans"] = float(self.lyc_bs_ttrans_var.get().strip())
+                cfg["t_end"] = float(self.lyc_bs_tend_var.get().strip())
+            except Exception:
+                messagebox.showerror("设置错误", "步长/时长格式错误")
+                return None
+            if cfg["dt"] <= 0 or cfg["t_end"] <= 0:
+                messagebox.showerror("设置错误", "步长/时长必须为正")
+                return None
+            try:
+                cfg["window_len"] = int(self.lyc_bs_win_var.get().strip())
+                cfg["window_stride"] = int(self.lyc_bs_wstride_var.get().strip())
+            except Exception:
+                messagebox.showerror("设置错误", "末态窗口格式错误 (应为整数)")
+                return None
+            cfg["classify"] = bool(self.lyc_bs_classify_var.get())
+        else:
+            try:
+                cfg["pval"] = float(self.lyc_pval_var.get().strip())
+            except Exception:
+                messagebox.showerror("设置错误", "Hopf 点参数值格式错误")
+                return None
+            g = self.lyc_x0_var.get().strip()
+            if not g:
+                messagebox.showerror("设置错误",
+                                     "请填写平衡点 x0 (逗号分隔)")
+                return None
+            try:
+                cfg["x0"] = parse_vec(g)
+            except Exception:
+                messagebox.showerror("设置错误",
+                                     "x0 格式错误 (逗号分隔数字)")
+                return None
+        return cfg
+
+    # ------------------------------------------------------------------
+    def on_lyapcoeff_run(self):
+        """第一 Lyapunov 系数: 解析系统后启后台线程"""
+        if not self._require_idle():
+            return
+        system = self.on_parse()
+        if system is None:
+            return
+        cfg = self._collect_lyapcoeff_config(system)
+        if cfg is None:
+            return
+        self.token = CancelToken()
+        self.token.set_progress_cb(
+            lambda frac, msg: self.msgq.put(("progress", frac, msg)))
+        self._set_running(True)
+        self.lyc_run_btn.configure(state=tk.DISABLED)
+        self.lyc_stop_btn.configure(state=tk.NORMAL)
+        self.prog["value"] = 0
+        self.prog_lbl.configure(text="计算第一 Lyapunov 系数 …")
+        self._log("=" * 60)
+        self._log("[第一 Lyapunov 系数] 开始计算 …")
+        self.worker = threading.Thread(
+            target=self._run_lyapcoeff, args=(system, cfg), daemon=True)
+        self.worker.start()
+
+    # ------------------------------------------------------------------
+    def on_l1spec_run(self):
+        """第一 Lyapunov 系数谱: 解析系统后启后台线程"""
+        if not self._require_idle():
+            return
+        system = self.on_parse()
+        if system is None:
+            return
+        pname = self.lyc_pname_var.get().strip()
+        if not pname:
+            messagebox.showerror("设置错误", "请填写扫描参数名")
+            return
+        if pname not in system.param_names:
+            messagebox.showerror(
+                "设置错误",
+                f"{pname!r} 不在系统参数 {system.param_names} 中")
+            return
+        try:
+            pa, pb = (float(x) for x in self.lyc_pa_pb_var.get().split(","))
+        except Exception:
+            messagebox.showerror("设置错误", "区间格式错误 (应为 起,止)")
+            return
+        if pa == pb:
+            messagebox.showerror("设置错误", "区间起止不能相等")
+            return
+        pa, pb = (pa, pb) if pa < pb else (pb, pa)
+        try:
+            n = int(self.lyc_l1spec_n_var.get().strip())
+        except Exception:
+            messagebox.showerror("设置错误", "谱点数格式错误 (应为整数)")
+            return
+        if n < 2:
+            messagebox.showerror("设置错误", "谱点数至少为 2")
+            return
+        g = self.lyc_xguess_var.get().strip()
+        xg = None
+        if g:
+            try:
+                xg = [float(t) for t in g.replace("，", ",").split(",")]
+            except Exception:
+                messagebox.showerror("设置错误",
+                                     "平衡点初值格式错误 (逗号分隔数字)")
+                return
+            if len(xg) != system.dim:
+                messagebox.showerror("设置错误",
+                                     f"初值需 {system.dim} 个分量")
+                return
+        method = ("sympy" if self.lyc_method_var.get().startswith("sympy")
+                  else "auto")
+        cfg = {"pname": pname, "pa": pa, "pb": pb, "n": n, "x0": xg,
+               "method": method}
+        self.token = CancelToken()
+        self.token.set_progress_cb(
+            lambda frac, msg: self.msgq.put(("progress", frac, msg)))
+        self._set_running(True)
+        self.lyc_run_btn.configure(state=tk.DISABLED)
+        self.lyc_l1spec_btn.configure(state=tk.DISABLED)
+        self.lyc_stop_btn.configure(state=tk.NORMAL)
+        self.prog["value"] = 0
+        self.prog_lbl.configure(text="计算 l1 谱 …")
+        self._log("=" * 60)
+        self._log("[l1 谱] 开始计算 …")
+        self.worker = threading.Thread(
+            target=self._run_l1spec, args=(system, cfg), daemon=True)
+        self.worker.start()
+
+    # ------------------------------------------------------------------
+    def _run_l1spec(self, system, cfg):
+        """后台线程: 第一 Lyapunov 系数谱, 结果经 msgq 回传 UI"""
+        from dynanasys import normalform as _nf
+        try:
+            x0 = cfg.get("x0")
+            if x0 is None:
+                # 用初始条件积分末端作为平衡点初值猜测(与模式 A 一致)
+                ic_list = self._get_ic_list()
+                ic = ic_list[0]
+                t, traj = engine.simulate(system, ic, 2000.0, dt=0.005)
+                x0 = np.asarray(traj[:, -1], dtype=float)
+            spec = _nf.l1_spectrum(
+                system, cfg["pname"], cfg["pa"], cfg["pb"],
+                n_points=cfg["n"], x0=np.asarray(x0, dtype=float),
+                method=cfg["method"], token=self.token)
+            figs = plotting.plot_l1_spectrum(spec, param_name=cfg["pname"])
+            txt = _nf.format_l1_spectrum_report(spec, pname=cfg["pname"])
+            self.msgq.put(("lyapcoeff", figs, txt))
+        except RuntimeError:
+            raise                       # 用户中止: 原样往上抛
+        except Exception as exc:
+            self.msgq.put(("lyapcoeff", [], f"[错误] {exc}"))
+
+    # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    def _run_lyapcoeff(self, system, cfg):
+        """后台线程: 自动定位或手动给点, 结果经 msgq 回传 UI"""
+        from dynanasys import normalform as _nf
+        try:
+            pname = cfg["pname"]
+            method = "sympy" if cfg["method"] == "sympy" else "auto"
+            if cfg["mode"] == "spectrum":
+                spec = engine.equilibrium_eigen_spectrum(
+                    system, pname, cfg["pa"], cfg["pb"], cfg["n"],
+                    token=self.token, x_guesses=cfg.get("x_guesses"))
+                figs = plotting.plot_eigen_spectrum(
+                    spec, param_name=pname,
+                    series_styles=cfg.get("series_styles"))
+                txt = engine.format_eigen_spectrum_report(spec, pname)
+                self.msgq.put(("lyapcoeff", figs, txt))
+                return
+            if cfg["mode"] == "basinstab":
+                spec = extra.basin_stability_scan(
+                    system, pname, cfg["pa"], cfg["pb"], cfg["n"],
+                    box=cfg["box"], plane_vars=cfg.get("plane_vars", (0, 1)),
+                    n_samples=cfg["n_samples"], dt=cfg["dt"],
+                    t_trans=cfg["t_trans"], t_end=cfg["t_end"],
+                    window_len=cfg["window_len"],
+                    window_stride=cfg["window_stride"],
+                    classify_non_eq=cfg["classify"], seed=cfg["seed"],
+                    token=self.token)
+                figs = plotting.plot_basin_stability(spec, param_name=pname)
+                txt = extra.format_basin_stability_report(spec, pname)
+                self.msgq.put(("lyapcoeff", figs, txt))
+                return
+            if cfg["mode"] == "floquet":
+                spec = engine.floquet_spectrum(
+                    system, pname, cfg["pa"], cfg["pb"], cfg["n"],
+                    plane_var=cfg.get("plane_var"),
+                    plane_val=cfg.get("plane_val", 0.0),
+                    direction=cfg.get("direction", "up"),
+                    x0=cfg.get("x0"), dt=cfg.get("dt", 0.01),
+                    t_max=cfg.get("t_max", 100.0),
+                    track_cascade=cfg.get("cascade", False), token=self.token)
+                figs = plotting.plot_floquet_spectrum(spec, param_name=pname)
+                txt = engine.format_floquet_report(spec, pname)
+                self.msgq.put(("lyapcoeff", figs, txt))
+                return
+            if cfg["mode"] == "auto":
+                xg = cfg.get("x_guess")
+                if xg is None:
+                    # 用初始条件积分末端作为初值猜测
+                    ic_list = self._get_ic_list()
+                    ic = ic_list[0]
+                    t, traj = engine.simulate(system, ic, 2000.0, dt=0.005)
+                    xg = np.asarray(traj[:, -1], dtype=float)
+                res = _nf.hopf_analysis(
+                    system, pname, cfg["pa"], cfg["pb"],
+                    np.asarray(xg, dtype=float), method=method)
+            else:
+                x0 = np.asarray(cfg["x0"], dtype=float)
+                res = _nf.hopf_l1_at(system, x0, pname, cfg["pval"],
+                                     method=method)
+            txt = _nf.format_hopf_report(res, system=system, pname=pname)
+            self.msgq.put(("lyapcoeff", [], txt))
+        except RuntimeError:
+            raise                       # 用户中止: 原样往上抛
+        except Exception as exc:
+            self.msgq.put(("lyapcoeff", [], f"[错误] {exc}"))
+
+    # ------------------------------------------------------------------
+    def _set_lyapcoeff_result(self, txt):
+        self.lyc_result.configure(state=tk.NORMAL)
+        self.lyc_result.delete("1.0", tk.END)
+        self.lyc_result.insert("1.0", txt)
+        self.lyc_result.configure(state=tk.DISABLED)
+
+
+    # ==================================================================
     # 余维分岔 / 同宿 · 异宿 页签（路线图 · 对应增强计划 Tier A / Tier B）
     # ==================================================================
     def _build_roadmap_tab(self, nb, title, intro, items):
@@ -1472,6 +2288,7 @@ class App(tk.Tk):
         self.cont_r_var = tk.StringVar()
         self.cont_guess_var = tk.StringVar()
         self.cont_ds_var = tk.StringVar(value="0.05")
+        self.cont_dsmax_var = tk.StringVar(value="0.01")
         self.cont_alpha_var = tk.StringVar()
         r1 = ttk.Frame(a1)
         r1.pack(anchor=tk.W, padx=6, pady=6)
@@ -1485,6 +2302,9 @@ class App(tk.Tk):
         ttk.Label(r1, text="弧长步长 ds:").pack(side=tk.LEFT)
         ttk.Entry(r1, textvariable=self.cont_ds_var, width=7).pack(
             side=tk.LEFT, padx=(2, 10))
+        ttk.Label(r1, text="最大步长 ds_max(空=不限):").pack(side=tk.LEFT)
+        ttk.Entry(r1, textvariable=self.cont_dsmax_var, width=7).pack(
+            side=tk.LEFT, padx=(2, 10))
         ttk.Label(r1, text="阶数 α(空=系统):").pack(side=tk.LEFT)
         ttk.Entry(r1, textvariable=self.cont_alpha_var, width=6).pack(
             side=tk.LEFT, padx=(2, 10))
@@ -1497,7 +2317,10 @@ class App(tk.Tk):
                                        command=self.on_ocont_run)
         self.cont_run_btn.pack(side=tk.LEFT, padx=(4, 0))
         ttk.Label(a1, text="提示：终点要设在折点的**另一侧**，否则会在到达折点前"
-                           "就停下；分支折返后 μ 会重复取值，稳定段按延拓顺序给出。",
+                           "就停下；分支折返后 μ 会重复取值，稳定段按延拓顺序给出。\n"
+                           "「最大步长 ds_max」用来限制延拓步长的增长（步长每步放大 "
+                           "1.6 倍）：留空则只有十几点、α*(μ) 曲线呈折线；"
+                           "填 0.001 可得数百点，曲线光滑。",
                   foreground="#888").pack(anchor=tk.W, padx=6, pady=(0, 6))
 
         # ---------------- A3 · 正规型系数 ----------------
@@ -2067,6 +2890,21 @@ class App(tk.Tk):
                 raise ValueError("弧长步长 ds 必须为正")
             if ds0 > 0.5:
                 raise ValueError("弧长步长 ds 过大(>0.5)，建议 0.01~0.1")
+            # 最大弧长步长 ds_max(留空 = 不限): 延拓时步长每步放大 1.6 倍,
+            # 不设上限时点数很少(十几点), α*(μ) 曲线会有明显折线感;
+            # 设一个上限(如 0.001)可拿到数百点, 曲线光滑。
+            dsmax_txt = self.cont_dsmax_var.get().strip()
+            ds_max = None
+            if dsmax_txt:
+                try:
+                    ds_max = float(dsmax_txt)
+                except ValueError:
+                    raise ValueError(f"最大步长 ds_max 含非法数值: '{dsmax_txt}'")
+                if not (ds_max > 0):
+                    raise ValueError("最大步长 ds_max 必须为正")
+                if ds_max > ds0:
+                    raise ValueError(
+                        f"最大步长 ds_max({ds_max:g}) 不应大于弧长步长 ds({ds0:g})")
             a_txt = self.cont_alpha_var.get().strip()
             alpha = None
             if a_txt:
@@ -2078,7 +2916,8 @@ class App(tk.Tk):
                     raise ValueError("阶数 α 应在 (0, 1.5] 内")
             cfg = {"kind": "cont", "pname": pname,
                    "mu_start": mu_start, "mu_end": mu_end,
-                   "guess": guess, "ds0": ds0, "alpha": alpha}
+                   "guess": guess, "ds0": ds0, "ds_max": ds_max,
+                   "alpha": alpha}
         except ValueError as exc:
             messagebox.showwarning("FDE 严格延续", str(exc))
             return
@@ -2101,7 +2940,8 @@ class App(tk.Tk):
             res = _fc.continue_branch(
                 system, cfg["pname"], cfg["mu_start"], cfg["mu_end"],
                 cfg["guess"], alpha=cfg["alpha"], ds0=cfg["ds0"],
-                max_points=500,
+                ds_max=cfg.get("ds_max") or 0.5,
+                max_points=3000,
                 should_stop=(lambda: bool(token.cancelled)) if token else None)
             txt = _fc.report(res, system)
             figs = _fc.branch_figures(res)
@@ -2763,6 +3603,531 @@ class App(tk.Tk):
     # ==================================================================
     # v1.2: 「绘图设置」页签
     # ==================================================================
+    # 守恒系统（混沌海 + KAM 岛屿 / 守恒性校验）
+    # ==================================================================
+    def _build_conservative_tab(self, nb):
+        """守恒系统分析页签: 守恒性校验 + 混沌海 / KAM 岛屿渲染
+
+        适用对象: 守恒/近守恒系统（散度 ≡ 0）。耗散系统无混沌海(只有奇怪吸引子)。
+        核心: 在庞加莱截面铺 λ₁ 网格场, λ₁>0 → 混沌海, λ₁≈0 → KAM 岛屿;
+              并做 ⟨∇·F⟩ ≈ 0 / Liouville Σλᵢ ≈ 0 守恒性校验。
+        后端: dynanasys.conservative。
+        """
+        f = ttk.Frame(nb, padding=8)
+        nb.add(f, text="守恒系统")
+
+        ttk.Label(
+            f,
+            text="守恒系统分析: ① 守恒性校验 (⟨∇·F⟩≈0, Liouville Σλᵢ≈0) "
+                 "+ 首次积分 H 解析探测; ② 混沌海 + KAM 岛屿 —— 截面 λ₁ 网格场, "
+                 "λ₁>0 → 海, λ₁≈0 → 岛屿; ③ 庞加莱截面散点 (可选停留时间染色) "
+                 "+ 返回映射。",
+            foreground="#555", justify=tk.LEFT, wraplength=620
+        ).pack(anchor=tk.W, pady=(0, 8))
+
+        # 预设行：示例参数 regime（纯混沌海 / 海+KAM岛屿）—— 即"双参数预设"
+        pre = ttk.LabelFrame(f, text="示例预设（混沌海 regime 切换）")
+        pre.pack(fill=tk.X, pady=(0, 6))
+        prow = ttk.Frame(pre)
+        prow.pack(anchor=tk.W, padx=6, pady=4)
+        ttk.Label(prow, text="预设:").pack(side=tk.LEFT)
+        self.cons_preset_var = tk.StringVar(value="自定义（当前系统）")
+        self.cons_preset_cb = ttk.Combobox(
+            prow, textvariable=self.cons_preset_var, width=24,
+            values=["自定义（当前系统）", "纯混沌海 a=0.5",
+                    "近对角双分支细带 a≈0.4",
+                    "海+KAM岛屿(细扫确认) a≈0.002"],
+            state="readonly")
+        self.cons_preset_cb.pack(side=tk.LEFT, padx=(2, 8))
+        self.cons_preset_cb.bind(
+            "<<ComboboxSelected>>", lambda e: self._cons_apply_preset())
+        ttk.Label(prow, text="a 覆盖(留空=用系统):").pack(side=tk.LEFT)
+        self.cons_a_override_var = tk.StringVar(value="")
+        ttk.Entry(prow, textvariable=self.cons_a_override_var,
+                  width=7).pack(side=tk.LEFT, padx=(2, 4))
+        ttk.Label(prow, text="（选预设会自动填 a 与推荐范围/网格）",
+                  foreground="#888").pack(side=tk.LEFT)
+
+        card = ttk.LabelFrame(f, text="守恒系统 · 混沌海分析")
+        card.pack(fill=tk.X, pady=(0, 6))
+
+        # 行1: 截面平面
+        row1 = ttk.Frame(card)
+        row1.pack(anchor=tk.W, padx=6, pady=4)
+        ttk.Label(row1, text="截面变量:").pack(side=tk.LEFT)
+        self.cons_plane_var = tk.StringVar(value="z")
+        ttk.Entry(row1, textvariable=self.cons_plane_var, width=6).pack(
+            side=tk.LEFT, padx=(2, 10))
+        ttk.Label(row1, text="截面位置:").pack(side=tk.LEFT)
+        self.cons_plane_val_var = tk.StringVar(value="0.0")
+        ttk.Entry(row1, textvariable=self.cons_plane_val_var, width=8).pack(
+            side=tk.LEFT, padx=(2, 10))
+        ttk.Label(row1, text="方向:").pack(side=tk.LEFT)
+        self.cons_dir_var = tk.StringVar(value="up")
+        ttk.Combobox(row1, textvariable=self.cons_dir_var,
+                     values=["up", "down", "both"], width=6,
+                     state="readonly").pack(side=tk.LEFT, padx=(2, 10))
+
+        # 行2: 网格范围与分辨率
+        row2 = ttk.Frame(card)
+        row2.pack(anchor=tk.W, padx=6, pady=2)
+        ttk.Label(row2, text="截面范围 u_min,u_max,v_min,v_max:").pack(side=tk.LEFT)
+        self.cons_bounds_var = tk.StringVar(value="-1.4,1.4,-1.4,1.4")
+        ttk.Entry(row2, textvariable=self.cons_bounds_var, width=26).pack(
+            side=tk.LEFT, padx=(2, 10))
+        ttk.Label(row2, text="网格 nx,ny:").pack(side=tk.LEFT)
+        self.cons_grid_var = tk.StringVar(value="14,14")
+        ttk.Entry(row2, textvariable=self.cons_grid_var, width=8).pack(
+            side=tk.LEFT, padx=(2, 10))
+
+        # 行3: 积分参数
+        row3 = ttk.Frame(card)
+        row3.pack(anchor=tk.W, padx=6, pady=2)
+        ttk.Label(row3, text="瞬态 t_trans:").pack(side=tk.LEFT)
+        self.cons_ttrans_var = tk.StringVar(value="100")
+        ttk.Entry(row3, textvariable=self.cons_ttrans_var, width=7).pack(
+            side=tk.LEFT, padx=(2, 8))
+        ttk.Label(row3, text="采样 t_win:").pack(side=tk.LEFT)
+        self.cons_twin_var = tk.StringVar(value="250")
+        ttk.Entry(row3, textvariable=self.cons_twin_var, width=7).pack(
+            side=tk.LEFT, padx=(2, 8))
+        ttk.Label(row3, text="步长 dt:").pack(side=tk.LEFT)
+        self.cons_dt_var = tk.StringVar(value="0.005")
+        ttk.Entry(row3, textvariable=self.cons_dt_var, width=7).pack(
+            side=tk.LEFT, padx=(2, 8))
+
+        # 行4: 运行按钮
+        row4 = ttk.Frame(card)
+        row4.pack(anchor=tk.W, padx=6, pady=(4, 6))
+        self.cons_run_btn = ttk.Button(row4, text="开始分析", width=11,
+                                       command=self.on_cons_run)
+        self.cons_run_btn.pack(side=tk.LEFT, padx=(0, 10))
+        ttk.Label(row4, text="λ₁ 场需 Benettin 扫描, 建议开启 Numba 加速; "
+                            "无 Numba 时会很慢。",
+                  foreground="#888").pack(side=tk.LEFT)
+
+        # 行5: 首次积分解析探测 / 停留时间染色（默认关闭染色以保证零回归）
+        row5 = ttk.Frame(card)
+        row5.pack(anchor=tk.W, padx=6, pady=(0, 6))
+        self.cons_probe_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(row5, text="首次积分 H 解析探测 (sympy 精确秩)",
+                        variable=self.cons_probe_var).pack(
+            side=tk.LEFT, padx=(0, 16))
+        self.cons_sticky_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(row5, text="停留时间染色 (作用于第 2 张散点图)",
+                        variable=self.cons_sticky_var).pack(side=tk.LEFT)
+
+        # 结果文本框
+        wrap = ttk.Frame(f)
+        wrap.pack(fill=tk.BOTH, expand=True)
+        sb = ttk.Scrollbar(wrap, orient=tk.VERTICAL)
+        self.cons_result = tk.Text(wrap, height=16, wrap=tk.NONE,
+                                   font=("Consolas", 10), yscrollcommand=sb.set)
+        sb.configure(command=self.cons_result.yview)
+        self.cons_result.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.cons_result.configure(state=tk.DISABLED)
+
+    # ------------------------------------------------------------------
+    # 守恒系统 · 预设切换
+    # 依据 scan_sea_island_fine.csv 的 a 细扫：λ₁≈0 的规则岛只出现在
+    # a<=0.02；a≈0.4 的返回映射是近对角双分支细带，不是闭合 KAM 环。
+    def _cons_apply_preset(self):
+        """示例预设：自动填入 a 覆盖值与推荐范围/网格。"""
+        sel = self.cons_preset_var.get()
+        if sel.startswith("纯混沌海"):
+            self.cons_a_override_var.set("0.5")
+            self.cons_bounds_var.set("-1.4,1.4,-1.4,1.4")
+            self.cons_grid_var.set("16,16")
+        elif sel.startswith("近对角双分支"):
+            self.cons_a_override_var.set("0.4")
+            self.cons_bounds_var.set("-1.5,1.5,-1.5,1.5")
+            self.cons_grid_var.set("16,16")
+        elif sel.startswith("海+KAM岛屿"):
+            self.cons_a_override_var.set("0.002")
+            self.cons_bounds_var.set("-1.5,1.5,-1.5,1.5")
+            self.cons_grid_var.set("12,12")
+        else:
+            self.cons_a_override_var.set("")
+        self._log("[守恒系统] 已套用预设: %s (a 覆盖=%s)"
+                  % (sel, self.cons_a_override_var.get() or "系统"))
+
+    # ------------------------------------------------------------------
+    # 守恒系统 · 结果回写 / 运行
+    # ------------------------------------------------------------------
+    def _set_cons_result(self, txt):
+        self.cons_result.configure(state=tk.NORMAL)
+        self.cons_result.delete("1.0", tk.END)
+        self.cons_result.insert("1.0", txt)
+        self.cons_result.configure(state=tk.DISABLED)
+
+    def on_cons_run(self):
+        """守恒系统分析：解析系统后启后台线程"""
+        if not self._require_idle():
+            return
+        system = self.on_parse()
+        if system is None:
+            return
+        try:
+            plane = self.cons_plane_var.get().strip() or None
+            plane_val = float(self.cons_plane_val_var.get().strip() or "0.0")
+            direction = (self.cons_dir_var.get() or "up").lower()
+            bounds = [float(s) for s in
+                      self.cons_bounds_var.get().split(",") if s.strip()]
+            if len(bounds) != 4:
+                raise ValueError("范围需 4 个数: u_min,u_max,v_min,v_max")
+            nx, ny = (int(s) for s in
+                      self.cons_grid_var.get().split(",") if s.strip())
+            if nx < 2 or ny < 2:
+                raise ValueError("网格分辨率至少为 2")
+            t_trans = float(self.cons_ttrans_var.get().strip() or "100")
+            t_win = float(self.cons_twin_var.get().strip() or "250")
+            dt = float(self.cons_dt_var.get().strip() or "0.005")
+            a_ov = (self.cons_a_override_var.get() or "").strip()
+        except ValueError as exc:
+            messagebox.showwarning("守恒系统", str(exc))
+            return
+        # a 覆盖: 若系统含参数 a 且填入了数值, 后台线程会临时改写 system.params['a']
+        a_override = None
+        if a_ov and "a" in getattr(system, "param_names", []):
+            try:
+                a_override = float(a_ov)
+            except ValueError:
+                messagebox.showwarning("守恒系统", "a 覆盖需为数值")
+                return
+        cfg = dict(plane_var=plane, plane_val=plane_val, direction=direction,
+                   bounds=bounds, nx=nx, ny=ny, t_trans=t_trans,
+                   t_win=t_win, dt=dt, a_override=a_override,
+                   probe_integral=bool(self.cons_probe_var.get()),
+                   sticky=bool(self.cons_sticky_var.get()))
+        self._set_running(True)
+        self.cons_run_btn.configure(state=tk.DISABLED)
+        self._log("=" * 60)
+        self._log("[守恒系统] 开始分析 …")
+        self.worker = threading.Thread(target=self._run_conservative,
+                                       args=(system, cfg), daemon=True)
+        self.worker.start()
+
+    def _run_conservative(self, system, cfg):
+        """后台线程：守恒系统分析（诊断 + λ₁ 场 + 庞加莱散点）"""
+        try:
+            import numpy as np
+            import matplotlib
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+            from dynanasys import conservative as _cons
+
+            have_numba = False
+            try:
+                import numba  # noqa: F401
+                have_numba = True
+            except Exception:
+                pass
+
+            # 取初值(来自「系统定义」页)
+            ics = []
+            try:
+                ics = [np.asarray(ic, float) for ic in self._get_ic_list()[:6]]
+            except Exception:
+                pass
+            if not ics:
+                ics = [np.zeros(system.dim)]
+
+            # 参数覆盖: 临时改写 system.params['a']（poincare_section / λ₁场 /
+            # 诊断均读 system.params，统一生效）。结束前还原，避免污染对象。
+            a_ov = cfg.get("a_override")
+            saved_a = None
+            lines = []
+            if a_ov is not None and "a" in getattr(system, "param_names", []):
+                saved_a = system.params.get("a")
+                system.params["a"] = a_ov
+                lines.append(f"ⓘ a 覆盖: a = {a_ov} (原 {saved_a})")
+
+            lines.append("=== 守恒性诊断 (Liouville / 体积保持) ===")
+            for k, ic in enumerate(ics[:3]):
+                try:
+                    diag = _cons.conservative_diagnostics(
+                        system, tuple(ic), t_trans=cfg["t_trans"],
+                        t_win=cfg["t_win"], dt=cfg["dt"])
+                    lines.append(_cons.format_conservative_report(
+                        diag, label=f"IC{k} {tuple(np.round(ic, 2))}"))
+                except Exception as e:
+                    lines.append(f"[IC{k}] 诊断失败: {e}")
+            lines.append("")
+
+            # 首次积分 H 解析探测（纯符号计算，约 1~2s；含 a=0 正对照）
+            if cfg.get("probe_integral", True):
+                try:
+                    from dynanasys import first_integrals as _fi
+                    self.msgq.put(("progress", 0.02, "首次积分解析探测 …"))
+                    _pr = _fi.polynomial_first_integral_probe(
+                        system, max_degree=6, exact=True, control=True)
+                    _nr = _fi.canonical_near_integral(
+                        system, n_samples=20000)
+                    lines.append(_fi.format_integral_report(
+                        _pr, _nr, a_value=system.params.get("a")))
+                    lines.append("")
+                except Exception as e:
+                    lines.append(f"[首次积分探测] 跳过: {e}")
+                    lines.append("")
+
+            # λ₁ 场（无 Numba 时自动缩小网格以保速度）
+            if not have_numba:
+                cfg = dict(cfg)
+                cfg["nx"] = min(cfg["nx"], 10)
+                cfg["ny"] = min(cfg["ny"], 10)
+                lines.append("⚠ 未检测到 Numba: λ₁ 场已自动缩小至 "
+                             f"{cfg['nx']}x{cfg['ny']} 以保证可完成。")
+            lines.append("=== 截面 λ₁ 场 (%s, 网格 %dx%d) ==="
+                         % (cfg["plane_var"] or "最后维", cfg["nx"], cfg["ny"]))
+            self.msgq.put(("progress", 0.05, "计算 λ₁ 场 …"))
+            field = _cons.section_lambda1_field(
+                system, plane_var=cfg["plane_var"],
+                plane_val=cfg["plane_val"], direction=cfg["direction"],
+                bounds=cfg["bounds"], nx=cfg["nx"], ny=cfg["ny"],
+                t_trans=cfg["t_trans"], t_win=cfg["t_win"], dt=cfg["dt"],
+                progress_cb=lambda fr, tx: self.msgq.put(
+                    ("progress", 0.05 + 0.8 * fr, tx)))
+            L1 = field["L1"]
+            valid = field["valid"]
+            lv = L1[valid]
+            if lv.size:
+                # 有限时间 Benettin 下限约 1/t_win，1e-3 会把 KAM 岛全判
+                # 成海；与细扫脚本统一为主判据 0.02 + 四档敏感性。
+                _th = (0.002, 0.01, 0.02, 0.05)
+                lines.append(f"  有效网格点: {valid.sum()}/{valid.size}")
+                lines.append(f"  λ₁ 范围: [{lv.min():+.4f}, {lv.max():+.4f}]")
+                lines.append("  岛屿占比(阈值 0.002/0.01/0.02/0.05): "
+                             + "/".join(f"{np.mean(lv <= t) * 100:.1f}%"
+                                        for t in _th))
+                lines.append(f"  混沌海占比(主判据 λ₁>0.02): "
+                             f"{(1 - np.mean(lv <= 0.02)) * 100:.1f}%")
+                lines.append("  解读: 岛占比>0 且海占比>0 → 海+岛共存; "
+                             "全为海 → 连通混沌海")
+            else:
+                lines.append("  无有效网格点(轨迹大多发散/逃逸)")
+
+            # 庞加莱散点（来自系统初值, 中面板）+ 返回映射（密集初值网格, 右面板）
+            lines.append("")
+            lines.append(f"=== 庞加莱截面散点 + 返回映射 ({field['plane']}) ===")
+            scatter = {}
+            for ic in ics[:5]:
+                try:
+                    _, info = engine.poincare_section(
+                        system, tuple(ic), t_trans=100.0, t_win=300.0,
+                        dt=cfg["dt"], plane_var=cfg["plane_var"] or None,
+                        plane_val=cfg["plane_val"],
+                        direction=cfg["direction"], record_var=None)
+                    pts = info.get("pts", np.zeros((0, system.dim)))
+                    if pts.shape[0]:
+                        xy = pts[:, :2]
+                        # 剔除逃逸伪迹点(轨迹发散前越过截面留下的远点)
+                        keep = np.all(np.abs(xy) < 4.0, axis=1)
+                        xy = xy[keep]
+                        if xy.shape[0]:
+                            scatter[tuple(np.round(ic, 2))] = xy
+                except Exception:
+                    pass
+            lines.append(f"  成功取截面的初值数: {len(scatter)}")
+            # 返回映射用密集初值网格采样, 稳定复现"海+岛"(单轨迹易被混沌海掩盖)
+            self.msgq.put(("progress", 0.92, "计算返回映射网格 …"))
+            return_pts = _cons.return_map_grid(
+                system, plane_var=cfg["plane_var"] or None,
+                plane_val=cfg["plane_val"], direction=cfg["direction"],
+                bounds=cfg["bounds"], ng=10, t_trans=100.0, t_win=300.0,
+                dt=cfg["dt"], track_var="x", escape=2.0, cap=9000)
+            if return_pts.shape[0]:
+                lines.append(f"  返回映射点 (x_n, x_n+1): {return_pts.shape[0]} 个")
+                lines.append("  判据: 点沿闭合不变曲线(KAM岛, 如双叶环)排布 -> "
+                             "岛屿; 弥散成云 -> 混沌海")
+            else:
+                lines.append("  返回映射: 无有效点")
+
+            # 停留时间染色（可开关）：粗网格累计驻留时间场。
+            # 用较粗的积分口径保证交互速度；报告里写明口径便于复算。
+            residence = None
+            if cfg.get("sticky", False):
+                try:
+                    self.msgq.put(("progress", 0.94, "计算停留时间场 …"))
+                    residence = _cons.residence_field(
+                        system, bounds=cfg["bounds"],
+                        plane_var=cfg["plane_var"] or None,
+                        plane_val=cfg["plane_val"],
+                        direction=cfg["direction"], ng=8, bins=32,
+                        t_trans=min(float(cfg["t_trans"]), 60.0),
+                        t_win=min(float(cfg["t_win"]), 240.0),
+                        dt=max(float(cfg["dt"]), 0.008), escape=4.0,
+                        progress_cb=lambda fr, tx: self.msgq.put(
+                            ("progress", 0.94 + 0.04 * fr, tx)))
+                    lines.append("")
+                    lines.append("  染色采样口径: ng=8, bins=32, "
+                                 "t_win<=240, dt>=0.008")
+                    lines.append(_cons.format_residence_report(residence))
+                except Exception as e:
+                    lines.append(f"[停留时间场] 跳过: {e}")
+                    residence = None
+
+            # 还原参数覆盖（清理对 system.params 的临时改写）
+            if saved_a is not None:
+                try:
+                    system.params["a"] = saved_a
+                except Exception:
+                    pass
+
+            # 散点自适应范围：染色开启时数据源为驻留场的网格轨道
+            _P = None
+            if residence is not None and residence["pts"].shape[0]:
+                _uv = residence["uv"]
+                _P = residence["pts"][:, _uv]
+                lines.append("  染色数据源: %d 条网格轨道, %d 个截面交点"
+                             % (len(residence["groups"]),
+                                residence["pts"].shape[0]))
+            elif scatter:
+                _P = np.vstack(list(scatter.values()))
+            if _P is not None and _P.shape[0]:
+                lines.append(
+                    "  散点自适应范围: x∈[%.3g, %.3g], y∈[%.3g, %.3g]"
+                    % (_P[:, 0].min(), _P[:, 0].max(),
+                       _P[:, 1].min(), _P[:, 1].max()))
+
+            txt = "\n".join(lines)
+            # 三张独立结果图: 结果区图件列表按 1./2./3. 编号, 可分别预览/保存
+            figs = []
+            for _name, _maker in (
+                ("Section lambda1 field",
+                 lambda: self._cons_fig_lambda1(field)),
+                ("Poincare section scatter",
+                 lambda: self._cons_fig_scatter(scatter, field["plane"],
+                                                residence)),
+                ("Poincare return map",
+                 lambda: self._cons_fig_return_map(return_pts)),
+            ):
+                try:
+                    _f = _maker()
+                    if _f is not None:
+                        figs.append((_name, _f))
+                except Exception:
+                    pass
+            self.msgq.put(("conservative", figs, txt))
+        except Exception as exc:
+            import traceback
+            self.msgq.put(("conservative", [],
+                           "[错误] " + traceback.format_exc(limit=6)))
+
+    # ------------------------------------------------------------------
+    # 守恒系统 · 三张独立结果图（结果区图件列表按 1./2./3. 编号）
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _cons_new_fig():
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        return plt.subplots(1, 1, figsize=(6.0, 4.5), dpi=110)
+
+    def _cons_fig_lambda1(self, field):
+        """1. Section lambda1 field —— λ₁ 场热力图（红=海, 蓝=岛, 含 colorbar）"""
+        try:
+            import numpy as np
+            import matplotlib
+            fig, ax = self._cons_new_fig()
+            L1m = np.ma.masked_invalid(field["L1"])
+            vmax = float(np.nanmax(np.abs(L1m))) or 1.0
+            im = ax.pcolormesh(field["X"], field["Y"], L1m,
+                               cmap=matplotlib.colormaps["jet"],
+                               vmin=-vmax, vmax=vmax, shading="auto")
+            fig.colorbar(im, ax=ax, label=r"$\lambda_1$")
+            if field["valid"].any():
+                try:
+                    ax.contour(field["X"], field["Y"], L1m, levels=[0.0],
+                               colors="white", linewidths=1.2,
+                               linestyles="--")
+                except Exception:
+                    pass
+            ax.set_xlabel(field["uv_names"][0])
+            ax.set_ylabel(field["uv_names"][1])
+            ax.set_title("Section lambda1 field (red=sea, blue=island)")
+            fig.tight_layout()
+            return fig
+        except Exception:
+            return None
+
+    def _cons_fig_scatter(self, scatter, plane="z=0", residence=None):
+        """2. Poincare section scatter —— 散点图, 两轴按实际数据自动缩放。
+
+        不再套用 λ₁ 场的 bounds, 也不再用 aspect=equal/datalim 反向撑大
+        坐标范围; 各轴取数据 min/max 并留 5% 边距, 有界结构自动填满画布。
+
+        residence=None  -> 画系统初值的截面点（默认, 零回归）
+        residence 给定  -> 画驻留场网格轨道的全部截面交点, 按
+                           log(1+累计驻留时间) 上色并附 colorbar。
+                           越界点标为「无数据」不参与染色。
+        """
+        try:
+            import numpy as np
+            import matplotlib
+            fig, ax = self._cons_new_fig()
+            chunks = []
+            if residence is not None and residence["pts"].shape[0]:
+                from dynanasys import conservative as _cs
+                uv = residence["uv"]
+                P = residence["pts"]
+                u, v = P[:, uv[0]], P[:, uv[1]]
+                r = _cs.residence_at(residence, u, v)
+                if r is not None:
+                    ok = np.isfinite(r) & (r > 0)
+                    if ok.any():
+                        vals = np.log1p(r[ok])
+                        sc = ax.scatter(u[ok], v[ok], s=5, c=vals,
+                                        cmap=matplotlib.colormaps["inferno"],
+                                        alpha=0.8)
+                        fig.colorbar(sc, ax=ax,
+                                     label="log(1 + residence time)")
+                        chunks.append(np.column_stack([u[ok], v[ok]]))
+                        ax.set_title("Poincare section scatter - residence "
+                                     "(%s)" % plane)
+            if not chunks:
+                for ic, pts in scatter.items():
+                    ax.scatter(pts[:, 0], pts[:, 1], s=3, alpha=0.5)
+                    chunks.append(pts[:, :2])
+                ax.set_title("Poincare section scatter (%s)" % plane)
+            ax.set_xlabel("x")
+            ax.set_ylabel("y")
+            if chunks:
+                P = np.vstack(chunks)
+                for setter, lo, hi in (
+                    (ax.set_xlim, float(P[:, 0].min()), float(P[:, 0].max())),
+                    (ax.set_ylim, float(P[:, 1].min()), float(P[:, 1].max())),
+                ):
+                    span = max(hi - lo, 1e-9)
+                    setter(lo - 0.05 * span, hi + 0.05 * span)
+            fig.tight_layout()
+            return fig
+        except Exception:
+            return None
+
+    def _cons_fig_return_map(self, return_pts):
+        """3. Poincare return map —— x_n vs x_{n+1}（沿用 ±1.6 标准视图）"""
+        try:
+            fig, ax = self._cons_new_fig()
+            if return_pts.shape[0]:
+                ax.scatter(return_pts[:, 0], return_pts[:, 1], s=2,
+                           alpha=0.4, color="#6a0dad")
+            m = 1.6
+            ax.plot([-m, m], [-m, m], "k--", lw=0.6)
+            ax.set_xlabel("x_n")
+            ax.set_ylabel("x_{n+1}")
+            ax.set_title("Poincare return map (x_n vs x_{n+1})")
+            ax.set_xlim(-m, m)
+            ax.set_ylim(-m, m)
+            ax.set_aspect("equal")
+            fig.tight_layout()
+            return fig
+        except Exception:
+            return None
+
+    # ==================================================================
+    # v1.2: 「绘图设置」页签
+    # ==================================================================
     def _build_style_tab(self, nb):
         """绘图设置页: 全局基准 + 坐标轴(逐图类型) + 曲线(逐初值点)
 
@@ -2883,6 +4248,14 @@ class App(tk.Tk):
             row=r, column=1, sticky=tk.W, padx=4)
 
         r += 1
+        ttk.Label(g, text="图例边框:").grid(row=r, column=0, sticky=tk.W)
+        self.style_legend_frame = tk.StringVar(value="无")
+        ttk.Combobox(g, textvariable=self.style_legend_frame, width=14,
+                     state="readonly",
+                     values=list(_pl.LEGEND_FRAMES.keys())).grid(
+            row=r, column=1, sticky=tk.W, padx=4)
+
+        r += 1
         ttk.Label(g, text="背景色:").grid(row=r, column=0, sticky=tk.W)
         self.style_bg = tk.StringVar(value="white")
         ttk.Combobox(g, textvariable=self.style_bg, width=14,
@@ -2957,7 +4330,7 @@ class App(tk.Tk):
         # ===== 3. 图形设置(逐初值点) =====
         sl = ttk.LabelFrame(inner, text="图形设置 (逐初值点)")
         sl.pack(fill=tk.X, pady=(0, 6))
-        for c, h in enumerate(("初值点", "颜色", "线型", "粗细")):
+        for c, h in enumerate(("初值点", "颜色", "线型", "粗细", "字母")):
             ttk.Label(sl, text=h, foreground="#555",
                       font=("Microsoft YaHei", 9, "bold")).grid(
                 row=0, column=c, sticky=tk.W, padx=3)
@@ -2980,6 +4353,481 @@ class App(tk.Tk):
         self.style_preview_label.pack(fill=tk.BOTH, expand=True, padx=6,
                                       pady=6)
         preview_hint.pack(pady=(0, 6))
+
+    # ==================================================================
+    # v4.22.0: 「特殊设置」页签
+    # ==================================================================
+    def _build_special_tab(self, nb):
+        """特殊设置页: 逐初值点的独立显示窗 + 初值来源 + 标记形状
+
+        为什么需要这一页(v4.22.0)
+        ------------------------
+        多初值叠绘时若所有轨迹共用一个全局时间窗, 稳态段会被同一条周期轨
+        反复描画几十遍 —— 虚线/点划的空白被后续遍次填满, 线型失效, 看上去
+        "几条曲线是同样的线型"。本页给每条轨迹一个**独立**的显示窗, 各画
+        各的, 线型得以保留, 曲线之间的形态差异也显现出来。
+
+        每行最左的「启用」复选框是**总开关**: 不勾选 = 这一条完全保持先前的
+        默认行为(沿用「时序图显示」的全局时间窗、不设标记), 勾选后才按本行
+        的设置处理。这样新增功能对既有流程零影响。
+
+        适用范围: 对**所有系统类型**通用(整数阶 / 分数阶 / 随机 SDE / 时滞
+        DDE) —— 它只作用于"积分前后的轨迹", 与方程类型无关。
+        """
+        from dynanasys import plotting as _pl
+
+        f = ttk.Frame(nb, padding=8)
+        nb.add(f, text="特殊设置")
+        self._special_tab = f
+
+        # ---- 逐初值点设置 ----
+        sf = ttk.LabelFrame(f, text="逐初值点设置")
+        sf.pack(fill=tk.X, pady=(0, 6))
+        for c, h in enumerate(("启用", "初值点", "初值来源", "只画时间区间",
+                               "停止方式", "周期数", "标记形状")):
+            ttk.Label(sf, text=h, foreground="#555",
+                      font=("Microsoft YaHei", 9, "bold")).grid(
+                row=0, column=c, sticky=tk.W, padx=3)
+        self._special_rows = []
+        self._special_parent = sf
+        self._rebuild_special_rows(self._current_ic_count())
+
+        # ---- 统一设置 ----
+        gf = ttk.LabelFrame(f, text="统一设置")
+        gf.pack(fill=tk.X, pady=(0, 6))
+
+        r1 = ttk.Frame(gf)
+        r1.pack(fill=tk.X, pady=2)
+        ttk.Label(r1, text="标记大小:").pack(side=tk.LEFT)
+        self.sp_marksize_var = tk.StringVar(value="")
+        ttk.Entry(r1, textvariable=self.sp_marksize_var, width=7).pack(
+            side=tk.LEFT, padx=4)
+        ttk.Label(r1, text="标记间隔:").pack(side=tk.LEFT, padx=(12, 0))
+        self.sp_markevery_var = tk.StringVar(value="")
+        ttk.Combobox(r1, textvariable=self.sp_markevery_var, width=7,
+                     state="readonly",
+                     values=["", "5", "10", "25", "50", "100", "200"]).pack(
+            side=tk.LEFT, padx=4)
+        ttk.Label(r1, foreground="#888",
+                  text="(留空 = 跟随全局; 间隔 = 每隔 N 个采样点画一个标记)").pack(
+            side=tk.LEFT)
+
+        r2 = ttk.Frame(gf)
+        r2.pack(fill=tk.X, pady=2)
+        ttk.Label(r2, text="随机初值范围:").pack(side=tk.LEFT)
+        self.sp_rand_range_var = tk.StringVar(value="-1, 1")
+        ttk.Entry(r2, textvariable=self.sp_rand_range_var, width=11).pack(
+            side=tk.LEFT, padx=4)
+        ttk.Label(r2, text="随机种子:").pack(side=tk.LEFT, padx=(12, 0))
+        self.sp_seed_var = tk.StringVar(value="")
+        ttk.Entry(r2, textvariable=self.sp_seed_var, width=7).pack(side=tk.LEFT,
+                                                                   padx=4)
+        ttk.Label(r2, foreground="#888", text="(留空 = 每次不同)").pack(side=tk.LEFT)
+        ttk.Label(r2, text="穿越电平:").pack(side=tk.LEFT, padx=(12, 0))
+        self.sp_level_var = tk.StringVar(value="")
+        ttk.Entry(r2, textvariable=self.sp_level_var, width=7).pack(side=tk.LEFT,
+                                                                    padx=4)
+        ttk.Label(r2, foreground="#888", text="(留空 = 用轨迹均值)").pack(side=tk.LEFT)
+
+        r3 = ttk.Frame(gf)
+        r3.pack(fill=tk.X, pady=2)
+        ttk.Label(r3, text="收敛判据:").pack(side=tk.LEFT)
+        self.sp_eps_var = tk.StringVar(value="0.01")
+        ttk.Entry(r3, textvariable=self.sp_eps_var, width=7).pack(side=tk.LEFT,
+                                                                  padx=4)
+        ttk.Label(r3, foreground="#888",
+                  text="(相对容差, 越小判为收敛越晚)").pack(side=tk.LEFT)
+        ttk.Label(r3, text="统一周期数:").pack(side=tk.LEFT, padx=(12, 0))
+        self.sp_cycles_var = tk.StringVar(value="")
+        ttk.Entry(r3, textvariable=self.sp_cycles_var, width=7).pack(side=tk.LEFT,
+                                                                     padx=4)
+        ttk.Button(r3, text="应用到全部初值点", width=16,
+                   command=self._apply_cycles_all).pack(side=tk.LEFT, padx=4)
+        ttk.Button(r3, text="恢复默认", width=10,
+                   command=self._reset_special).pack(side=tk.LEFT, padx=4)
+
+        # ---- 坐标轴标志线 / 标志点 (v1.22.0 新增) ----
+        af = ttk.LabelFrame(f, text="坐标轴标志线 / 标志点（竖线 x= / 横线 y= / 点）")
+        af.pack(fill=tk.X, pady=(6, 6))
+
+        def _ann_line_row(parent, enable_var, lines_var, ls_var,
+                          color_var, lw_var, line_label):
+            row = ttk.Frame(parent)
+            row.pack(fill=tk.X, pady=2)
+            ttk.Checkbutton(row, variable=enable_var).pack(side=tk.LEFT)
+            ttk.Label(row, text=line_label).pack(side=tk.LEFT, padx=(2, 6))
+            ttk.Entry(row, textvariable=lines_var, width=22).pack(side=tk.LEFT)
+            ttk.Label(row, text="线型").pack(side=tk.LEFT, padx=(8, 2))
+            ttk.Combobox(row, textvariable=ls_var, width=8, state="readonly",
+                         values=list(_pl.AXIS_LINESTYLES.keys())).pack(side=tk.LEFT)
+            ttk.Label(row, text="颜色").pack(side=tk.LEFT, padx=(6, 2))
+            ttk.Combobox(row, textvariable=color_var, width=10,
+                         state="readonly",
+                         values=_pl.COMMON_COLORS).pack(side=tk.LEFT)
+            ttk.Label(row, text="粗细").pack(side=tk.LEFT, padx=(6, 2))
+            ttk.Entry(row, textvariable=lw_var, width=5).pack(side=tk.LEFT)
+            return row
+
+        def _ann_text_row(parent, text_var, label):
+            row = ttk.Frame(parent)
+            row.pack(fill=tk.X, pady=1)
+            ttk.Label(row, text=label).pack(side=tk.LEFT, padx=(20, 6))
+            ttk.Entry(row, textvariable=text_var, width=46).pack(side=tk.LEFT)
+            ttk.Label(row, foreground="#888",
+                      text="(用逗号分割; 留空=按坐标值自动标注)").pack(side=tk.LEFT)
+            return row
+
+        # 横轴标志线 (竖线 x=const)
+        self.sp_ann_x_enable = tk.BooleanVar(value=False)
+        self.sp_ann_x_lines = tk.StringVar(value="")
+        self.sp_ann_x_ls = tk.StringVar(value="实线")
+        self.sp_ann_x_color = tk.StringVar(value="red")
+        self.sp_ann_x_lw = tk.StringVar(value="0.8")
+        self.sp_ann_x_texts = tk.StringVar(value="")
+        _ann_line_row(af, self.sp_ann_x_enable, self.sp_ann_x_lines,
+                      self.sp_ann_x_ls, self.sp_ann_x_color, self.sp_ann_x_lw,
+                      "横轴标志线 (竖线 x=)")
+        _ann_text_row(af, self.sp_ann_x_texts, "横轴标志文字")
+
+        # 纵轴标志线 (横线 y=const)
+        self.sp_ann_y_enable = tk.BooleanVar(value=False)
+        self.sp_ann_y_lines = tk.StringVar(value="")
+        self.sp_ann_y_ls = tk.StringVar(value="实线")
+        self.sp_ann_y_color = tk.StringVar(value="red")
+        self.sp_ann_y_lw = tk.StringVar(value="0.8")
+        self.sp_ann_y_texts = tk.StringVar(value="")
+        _ann_line_row(af, self.sp_ann_y_enable, self.sp_ann_y_lines,
+                      self.sp_ann_y_ls, self.sp_ann_y_color, self.sp_ann_y_lw,
+                      "纵轴标志线 (横线 y=)")
+        _ann_text_row(af, self.sp_ann_y_texts, "纵轴标志文字")
+
+        # 标志点 (x, y)
+        prow = ttk.Frame(af)
+        prow.pack(fill=tk.X, pady=2)
+        self.sp_ann_p_enable = tk.BooleanVar(value=False)
+        self.sp_ann_p_points = tk.StringVar(value="")
+        self.sp_ann_p_marker = tk.StringVar(value="圆圈")
+        self.sp_ann_p_color = tk.StringVar(value="red")
+        self.sp_ann_p_ms = tk.StringVar(value="5.0")
+        ttk.Checkbutton(prow, variable=self.sp_ann_p_enable).pack(side=tk.LEFT)
+        ttk.Label(prow, text="标志点 (x,y)").pack(side=tk.LEFT, padx=(2, 6))
+        ttk.Entry(prow, textvariable=self.sp_ann_p_points, width=30).pack(side=tk.LEFT)
+        ttk.Label(prow, text="点型").pack(side=tk.LEFT, padx=(8, 2))
+        ttk.Combobox(prow, textvariable=self.sp_ann_p_marker, width=10,
+                     state="readonly",
+                     values=list(_pl.SCATTER_MARKERS.keys())).pack(side=tk.LEFT)
+        ttk.Label(prow, text="颜色").pack(side=tk.LEFT, padx=(6, 2))
+        ttk.Combobox(prow, textvariable=self.sp_ann_p_color, width=10,
+                     state="readonly",
+                     values=_pl.COMMON_COLORS).pack(side=tk.LEFT)
+        ttk.Label(prow, text="大小").pack(side=tk.LEFT, padx=(6, 2))
+        ttk.Entry(prow, textvariable=self.sp_ann_p_ms, width=5).pack(side=tk.LEFT)
+        ttk.Label(prow, foreground="#888",
+                  text="(用分号分割, 如 2.05,1.2; 2.39,0.8)").pack(side=tk.LEFT)
+
+        ttk.Label(af, foreground="#888", justify=tk.LEFT,
+                  text="默认复选框未选中(关闭); 横线作用于 y 轴、竖线作用于 x 轴; "
+                       "文字留空时按坐标值自动标注, 填了则用手写文字(自动/手动兼顾)。"
+                       "该标注层作用于所有 2D 图(时序/相平面/庞加莱/分岔/LE/功率谱等), "
+                       "与分岔图引擎② 自动标注互不干扰。").pack(anchor=tk.W)
+
+        ttk.Label(f, foreground="#888", justify=tk.LEFT,
+                  text="每行最左的「启用」复选框是该行的总开关: 不勾选 = 这一条完全保持"
+                       "原先的默认行为(沿用「时序图显示」的全局时间窗、不设标记), "
+                       "勾选后才按本行的设置处理。\n"
+                       "「停止方式」**优先于**「只画时间区间」: 选「无 / 固定时间终点」时"
+                       "用时间区间的起止(终点留空 = 到积分终点); 选「按周期数 / 收敛即停 / "
+                       "相邻穿越间隔」时终点由停止方式决定, 时间区间的终点框会置灰"
+                       "(起点仍有效, 用于跳过前段瞬态)。\n"
+                       "「周期数」只在后三种停止方式下起作用; 周期取该初值点**自身**的"
+                       "周期(周期随振幅变化, 不可用统一值)。\n"
+                       "「标记形状」作用于时序图 / 相平面图 / 三维相图; 灰度印刷时靠它区分"
+                       "曲线; 选「无」= 该条显式不画标记。\n"
+                       "「初值来源」可把手工初值换成随机或预设的一组; "
+                       "行数随「系统定义」的初值组数自动增减。").pack(anchor=tk.W)
+
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _sp_float(s):
+        """空串 / 非法数字 -> None"""
+        s = (s or "").strip()
+        if not s:
+            return None
+        try:
+            return float(s)
+        except (TypeError, ValueError):
+            return None
+
+    # ---- 坐标轴标志线 / 标志点 的输入解析 (v1.22.0) ----
+    @staticmethod
+    def _parse_ann_floats(s):
+        """逗号/空格/分号分隔的数字 -> float 列表; 非法项跳过"""
+        out = []
+        if not s:
+            return out
+        for tok in str(s).replace(";", " ").replace(",", " ").split():
+            try:
+                out.append(float(tok))
+            except ValueError:
+                continue
+        return out
+
+    @staticmethod
+    def _parse_ann_texts(s):
+        """逗号分隔的文字 -> 去空白字符串列表; 空串返回 []"""
+        if not s:
+            return []
+        return [t.strip() for t in str(s).split(",") if t.strip()]
+
+    @staticmethod
+    def _parse_ann_points(s):
+        """分号/换行分隔的 (x,y) 对 -> [(x, y), ...]; 非法跳过"""
+        out = []
+        if not s:
+            return out
+        for pair in str(s).replace("\n", ";").split(";"):
+            pair = pair.strip()
+            if not pair:
+                continue
+            parts = pair.replace(",", " ").split()
+            if len(parts) < 2:
+                continue
+            try:
+                out.append((float(parts[0]), float(parts[1])))
+            except ValueError:
+                continue
+        return out
+
+    # ------------------------------------------------------------------
+    def _current_ic_count(self):
+        """当前初值组数(取不到时按 1 处理)"""
+        try:
+            n = len(self._get_ic_list())
+        except Exception:
+            n = 0
+        return max(1, int(n))
+
+    # ------------------------------------------------------------------
+    def _rebuild_special_rows(self, n):
+        """按初值组数重建「逐初值点设置」的行(保留已有取值)"""
+        from dynanasys import plotting as _pl
+        old = []
+        for row in getattr(self, "_special_rows", []):
+            old.append({k: v.get() for k, v in row.items() if k != "frame"})
+        for row in getattr(self, "_special_rows", []):
+            try:
+                row["frame"].destroy()
+            except Exception:
+                pass
+        self._special_rows = []
+        parent = getattr(self, "_special_parent", None)
+        if parent is None:
+            return
+        mk_choices = list(_pl.LINE_MARKERS.keys())
+        for i in range(max(1, int(n))):
+            fr = ttk.Frame(parent)
+            fr.grid(row=i + 1, column=0, columnspan=7, sticky=tk.W)
+            vals = old[i] if i < len(old) else {
+                "use": False, "src": "手动填入", "t0": "", "t1": "",
+                "stop": "无", "n": "", "marker": "无"}
+            # 「启用」复选框: 该行的总开关(不勾选 = 保持原先默认行为)
+            v_use = tk.BooleanVar(value=bool(vals.get("use", False)))
+            v_src = tk.StringVar(value=vals.get("src", "手动填入"))
+            v_t0 = tk.StringVar(value=vals.get("t0", ""))
+            v_t1 = tk.StringVar(value=vals.get("t1", ""))
+            v_st = tk.StringVar(value=vals.get("stop", "无"))
+            v_n = tk.StringVar(value=vals.get("n", ""))
+            v_mk = tk.StringVar(value=vals.get("marker", "无"))
+            ttk.Checkbutton(fr, variable=v_use).grid(row=0, column=0,
+                                                      sticky=tk.W, padx=2)
+            ttk.Label(fr, text=f"初值点 {i+1}").grid(row=0, column=1,
+                                                       sticky=tk.W, padx=2)
+            ttk.Combobox(fr, textvariable=v_src, width=12, state="readonly",
+                         values=IC_SOURCES).grid(row=0, column=2,
+                                                 sticky=tk.W, padx=2)
+            tf = ttk.Frame(fr)
+            tf.grid(row=0, column=3, sticky=tk.W, padx=2)
+            ttk.Entry(tf, textvariable=v_t0, width=7).pack(side=tk.LEFT)
+            ttk.Label(tf, text="到").pack(side=tk.LEFT, padx=2)
+            e_t1 = ttk.Entry(tf, textvariable=v_t1, width=7)
+            e_t1.pack(side=tk.LEFT)
+            ttk.Combobox(fr, textvariable=v_st, width=12, state="readonly",
+                         values=STOP_MODES).grid(row=0, column=4,
+                                                 sticky=tk.W, padx=2)
+            ttk.Entry(fr, textvariable=v_n, width=5).grid(row=0, column=5,
+                                                           sticky=tk.W, padx=2)
+            ttk.Combobox(fr, textvariable=v_mk, width=8, state="readonly",
+                         values=mk_choices).grid(row=0, column=6,
+                                                 sticky=tk.W, padx=2)
+            # 停止方式**优先**于「只画时间区间」: 选了具体停止规则时,
+            # 时间区间的终点框置灰(起点仍有效 —— 用于跳过前段瞬态);
+            # 选「无 / 固定时间终点」时终点框恢复可用。
+            def _sync_stop(*_a, _v=v_st, _e=e_t1):
+                try:
+                    mode = _v.get().strip()
+                    _e.configure(state="normal"
+                                 if mode in ("无", "固定时间终点") else "disabled")
+                except Exception:
+                    pass
+            v_st.trace_add("write", _sync_stop)
+            _sync_stop()
+            self._special_rows.append({"frame": fr, "use": v_use, "src": v_src,
+                                       "t0": v_t0, "t1": v_t1, "stop": v_st,
+                                       "n": v_n, "marker": v_mk})
+
+    # ------------------------------------------------------------------
+    def _apply_cycles_all(self):
+        """把「统一周期数」写到所有初值点行(并勾选启用)"""
+        var = getattr(self, "sp_cycles_var", None)
+        val = var.get().strip() if var is not None else ""
+        for row in getattr(self, "_special_rows", []):
+            row["n"].set(val)
+            row["use"].set(True)
+            if val:
+                row["t1"].set("")
+
+    # ------------------------------------------------------------------
+    def _reset_special(self):
+        """「特殊设置」恢复默认: 全部取消启用、清空设置"""
+        for row in getattr(self, "_special_rows", []):
+            row["use"].set(False)
+            row["src"].set("手动填入")
+            row["t0"].set("")
+            row["t1"].set("")
+            row["stop"].set("无")
+            row["n"].set("")
+            row["marker"].set("无")
+        for name in ("sp_cycles_var", "sp_markevery_var", "sp_marksize_var",
+                     "sp_seed_var", "sp_level_var"):
+            var = getattr(self, name, None)
+            if var is not None:
+                var.set("")
+        # 坐标轴标志线/标志点 (v1.22.0): 复选框复位为未选中, 其余清空为默认
+        for name, default in (
+                ("sp_ann_x_enable", False), ("sp_ann_x_lines", ""),
+                ("sp_ann_x_ls", "实线"), ("sp_ann_x_color", "red"),
+                ("sp_ann_x_lw", "0.8"), ("sp_ann_x_texts", ""),
+                ("sp_ann_y_enable", False), ("sp_ann_y_lines", ""),
+                ("sp_ann_y_ls", "实线"), ("sp_ann_y_color", "red"),
+                ("sp_ann_y_lw", "0.8"), ("sp_ann_y_texts", ""),
+                ("sp_ann_p_enable", False), ("sp_ann_p_points", ""),
+                ("sp_ann_p_marker", "圆圈"), ("sp_ann_p_color", "red"),
+                ("sp_ann_p_ms", "5.0")):
+            var = getattr(self, name, None)
+            if var is not None:
+                var.set(default)
+        var = getattr(self, "sp_eps_var", None)
+        if var is not None:
+            var.set("0.01")
+        var = getattr(self, "sp_rand_range_var", None)
+        if var is not None:
+            var.set("-1, 1")
+
+    # ------------------------------------------------------------------
+    def _collect_special_specs(self):
+        """读「特殊设置」页 -> 逐初值点的设置 dict 列表"""
+        n = self._current_ic_count()
+        if len(getattr(self, "_special_rows", [])) != n:
+            self._rebuild_special_rows(n)
+        eps = self._sp_float(self._sp_var_value("sp_eps_var"))
+        level = self._sp_float(self._sp_var_value("sp_level_var"))
+        specs = []
+        for row in self._special_rows[:n]:
+            specs.append({
+                "use": bool(row["use"].get()),
+                "t0": self._sp_float(row["t0"].get()),
+                "t1": self._sp_float(row["t1"].get()),
+                "stop": row["stop"].get().strip(),
+                "n": self._sp_float(row["n"].get()),
+                "eps": eps if eps else 0.01,
+                "level": level,
+            })
+        return specs
+
+    # ------------------------------------------------------------------
+    def _sp_var_value(self, name):
+        """取某个 StringVar 的当前值(不存在则空串)"""
+        var = getattr(self, name, None)
+        return var.get() if var is not None else ""
+
+    # ------------------------------------------------------------------
+    def _apply_special_markers(self, st):
+        """把「特殊设置」页的标记设置写进逐初值点的样式
+
+        只对**已勾选启用**的行生效; 未勾选的行保持默认(不设标记 -> 跟随全局
+        「曲线标记点」开关), 这样"不勾选 = 原先的默认状态"成立。
+        标记形状选「无」时用 matplotlib 的显式哨兵 "None"(真正的"不画标记";
+        Python 的 None 会退回全局默认)。
+        """
+        from dynanasys import plotting as _pl
+        me = self._sp_float(self._sp_var_value("sp_markevery_var"))
+        msz = self._sp_float(self._sp_var_value("sp_marksize_var"))
+        for i, row in enumerate(getattr(self, "_special_rows", [])):
+            if i >= len(st.series_styles):
+                break
+            s = st.series_styles[i]
+            if not row["use"].get():
+                s.marker = None
+                s.markersize = None
+                s.markevery = None
+                continue
+            s.marker = _pl.LINE_MARKERS.get(row["marker"].get().strip())
+            s.markersize = msz if msz else None
+            s.markevery = int(me) if (me and s.marker) else None
+
+    # ------------------------------------------------------------------
+    def _ic_random_range(self):
+        """随机初值范围 -> (lo, hi); 解析失败用 (-1, 1)"""
+        s = self._sp_var_value("sp_rand_range_var")
+        parts = [p.strip() for p in str(s).replace("，", ",").split(",")
+                 if p.strip()]
+        try:
+            if len(parts) >= 2:
+                lo, hi = float(parts[0]), float(parts[1])
+                if lo > hi:
+                    lo, hi = hi, lo
+                return lo, hi
+        except ValueError:
+            pass
+        return -1.0, 1.0
+
+    # ------------------------------------------------------------------
+    def _effective_ic_list(self):
+        """按「特殊设置」页的「初值来源」列改写初值列表
+
+        只对**已勾选启用**且「初值来源」不是「手动填入」的行生效;
+        其余行原样保留, 所以默认状态下与旧版完全一致。
+        """
+        base = [list(v) for v in self._get_ic_list()]
+        n = self._current_ic_count()
+        if len(getattr(self, "_special_rows", [])) != n:
+            self._rebuild_special_rows(n)
+        rows = self._special_rows[:n]
+        if not any(r["use"].get() and r["src"].get().strip() != "手动填入"
+                   for r in rows):
+            return base
+        lo, hi = self._ic_random_range()
+        seed = self._sp_float(self._sp_var_value("sp_seed_var"))
+        out = []
+        for i, ic in enumerate(base):
+            row = rows[i] if i < len(rows) else None
+            if row is None or not row["use"].get():
+                out.append(ic)
+                continue
+            src = row["src"].get().strip()
+            dim = len(ic)
+            if src == "随机生成":
+                rng = (np.random.default_rng(int(seed) + i) if seed
+                       else np.random.default_rng())
+                out.append([float(rng.uniform(lo, hi)) for _ in range(dim)])
+            elif src in IC_PRESETS:
+                pre = IC_PRESETS[src]
+                vals = list(pre[i % len(pre)])
+                vals = (vals + [0.0] * dim)[:dim]
+                out.append([float(v) for v in vals])
+            else:
+                out.append(ic)
+        return out
 
     # ------------------------------------------------------------------
     def _rebuild_series_rows(self, n, parent=None):
@@ -3006,12 +4854,14 @@ class App(tk.Tk):
         ls_choices = list(_pl.SINGLE_LINESTYLES.keys()) + [""]
         for i in range(max(1, int(n))):
             fr = ttk.Frame(parent)
-            fr.grid(row=i + 1, column=0, columnspan=4, sticky=tk.W)
+            fr.grid(row=i + 1, column=0, columnspan=5, sticky=tk.W)
             vals = old[i] if i < len(old) else {"color": "", "linestyle": "",
-                                                 "linewidth": ""}
+                                                 "linewidth": "",
+                                                 "legend_label": ""}
             v_c = tk.StringVar(value=vals["color"])
             v_ls = tk.StringVar(value=vals["linestyle"])
             v_lw = tk.StringVar(value=vals["linewidth"])
+            v_ll = tk.StringVar(value=vals.get("legend_label", ""))
             ttk.Label(fr, text=f"初值点 {i+1}").pack(side=tk.LEFT, padx=(0, 6))
             # 颜色: 可编辑下拉框 —— 常用色点选, 也接受手动输入
             # (#rrggbb / #rgb / "r,g,b" / 英文色名 / 中文色名, 见 plotting._hex2rgb)
@@ -3023,8 +4873,13 @@ class App(tk.Tk):
             cb.pack(side=tk.LEFT, padx=2)
             ttk.Entry(fr, textvariable=v_lw, width=5).pack(side=tk.LEFT,
                                                            padx=2)
+            # 初值点字母: 留空 = 系统默认(初值坐标串 / 庞加莱 P(Q)(...));
+            # 非空 = 覆盖图例文字(如 A/B/C)。随初值组数自动增减。
+            ttk.Entry(fr, textvariable=v_ll, width=6).pack(side=tk.LEFT,
+                                                           padx=2)
             self._series_rows.append({"frame": fr, "color": v_c,
-                                      "linestyle": v_ls, "linewidth": v_lw})
+                                      "linestyle": v_ls, "linewidth": v_lw,
+                                      "legend_label": v_ll})
 
     # ------------------------------------------------------------------
     def _on_palette_changed(self, _evt=None):
@@ -3054,6 +4909,7 @@ class App(tk.Tk):
             font=self.style_font.get(),
             line_styles=self.style_linestyles.get(),
             legend_pos=self.style_legend_pos.get(),
+            legend_frame=self.style_legend_frame.get(),
             background=self.style_bg.get(),
             show_grid=bool(self.style_grid.get()),
             markers=bool(self.style_markers.get()),
@@ -3072,6 +4928,10 @@ class App(tk.Tk):
         st.pc_marker = self.pc_marker_var.get().strip() or "点"
         st.pc_color = self.pc_color_var.get().strip()   # 空=跟随配色方案
         st.pc_size = num(self.pc_size_var.get, None)
+        # 庞加莱·初值点2 (v1.6.x): 留空 = 沿用初值点1/内置默认
+        st.pc_marker2 = self.pc_marker2_var.get().strip()
+        st.pc_color2 = self.pc_color2_var.get().strip()
+        st.pc_size2 = num(self.pc_size2_var.get, None)
         st.bf_marker = self.bf_marker_var.get().strip() or "圆圈"
         st.bf_color = self.bf_color_var.get().strip()
         st.bf_size = num(self.bf_size_var.get, None)
@@ -3082,6 +4942,29 @@ class App(tk.Tk):
         # 参数平面负/正两块色区的颜色 (v1.5.2): 留空 = 内置色标
         st.pl_neg_color = self.pl_neg_color_var.get().strip()
         st.pl_pos_color = self.pl_pos_color_var.get().strip()
+
+        # 「特殊设置」页: 坐标轴标志线 / 标志点 (v1.22.0)
+        # 默认复选框未选中 -> 下列 enable 为 False, 不改变任何既有出图。
+        st.ann_x_enable = bool(self.sp_ann_x_enable.get())
+        st.ann_x_lines = self._parse_ann_floats(self.sp_ann_x_lines.get())
+        st.ann_x_texts = self._parse_ann_texts(self.sp_ann_x_texts.get())
+        st.ann_x_ls = _pl.AXIS_LINESTYLES.get(
+            self.sp_ann_x_ls.get(), self.sp_ann_x_ls.get() or "-")
+        st.ann_x_color = self.sp_ann_x_color.get().strip() or "#c0392b"
+        st.ann_x_lw = num(self.sp_ann_x_lw.get, 0.8)
+        st.ann_y_enable = bool(self.sp_ann_y_enable.get())
+        st.ann_y_lines = self._parse_ann_floats(self.sp_ann_y_lines.get())
+        st.ann_y_texts = self._parse_ann_texts(self.sp_ann_y_texts.get())
+        st.ann_y_ls = _pl.AXIS_LINESTYLES.get(
+            self.sp_ann_y_ls.get(), self.sp_ann_y_ls.get() or "-")
+        st.ann_y_color = self.sp_ann_y_color.get().strip() or "#c0392b"
+        st.ann_y_lw = num(self.sp_ann_y_lw.get, 0.8)
+        st.ann_p_enable = bool(self.sp_ann_p_enable.get())
+        st.ann_p_points = self._parse_ann_points(self.sp_ann_p_points.get())
+        mk = _pl.SCATTER_MARKERS.get(self.sp_ann_p_marker.get(), ("o", True))[0]
+        st.ann_p_marker = mk
+        st.ann_p_color = self.sp_ann_p_color.get().strip() or "#c0392b"
+        st.ann_p_ms = num(self.sp_ann_p_ms.get, 5.0)
 
         # 逐图类型的坐标轴
         for key, row in self._axis_rows.items():
@@ -3101,6 +4984,10 @@ class App(tk.Tk):
             # 只有偏离内置默认才算"用户设置", 否则回落内置, 保证默认一致
             st.axis_styles[key] = a
         # 逐初值点的曲线
+        # 行数与当前初值组数对齐 (v4.22.0: 原先固定 3 行, 第 4 条曲线拿不到样式)
+        n_ic = self._current_ic_count()
+        if len(getattr(self, "_series_rows", [])) != n_ic:
+            self._rebuild_series_rows(n_ic, parent=self._series_parent)
         for i, row in enumerate(self._series_rows):
             s = _pl.SeriesStyle()
             c = row["color"].get().strip()
@@ -3109,8 +4996,11 @@ class App(tk.Tk):
             s.linestyle = _pl.SINGLE_LINESTYLES.get(ls) if ls else None
             lw = row["linewidth"].get().strip()
             s.linewidth = float(lw) if lw else None
+            s.legend_label = row["legend_label"].get().strip()  # 空=默认
             if i < len(st.series_styles):
                 st.series_styles[i] = s
+        # 「特殊设置」页: 逐初值点的标记形状/大小/间隔 (v4.22.0)
+        self._apply_special_markers(st)
         return st
 
     # ------------------------------------------------------------------
@@ -3121,6 +5011,7 @@ class App(tk.Tk):
         self.style_font.set(st.font)
         self.style_linestyles.set(st.line_styles)
         self.style_legend_pos.set(st.legend_pos)
+        self.style_legend_frame.set(getattr(st, "legend_frame", "无"))
         self.style_bg.set(st.background)
         self.style_grid.set(bool(st.show_grid))
         self.style_markers.set(bool(st.markers))
@@ -3132,6 +5023,11 @@ class App(tk.Tk):
         self.pc_color_var.set(getattr(st, "pc_color", "黑") or "")
         _pc_sz = getattr(st, "pc_size", None)
         self.pc_size_var.set("" if _pc_sz is None else f"{_pc_sz:g}")
+        # 庞加莱·初值点2 (v1.6.x)
+        self.pc_marker2_var.set(getattr(st, "pc_marker2", ""))
+        self.pc_color2_var.set(getattr(st, "pc_color2", "") or "")
+        _pc_sz2 = getattr(st, "pc_size2", None)
+        self.pc_size2_var.set("" if _pc_sz2 is None else f"{_pc_sz2:g}")
         self.bf_marker_var.set(getattr(st, "bf_marker", "圆圈"))
         self.bf_color_var.set(getattr(st, "bf_color", "黑") or "")
         _bf_sz = getattr(st, "bf_size", None)
@@ -3162,6 +5058,20 @@ class App(tk.Tk):
             row["color"].set("" if not s.color else str(s.color))
             row["linestyle"].set(rev_sls.get(s.linestyle, ""))
             row["linewidth"].set("" if s.linewidth is None else str(s.linewidth))
+            row["legend_label"].set(getattr(s, "legend_label", "") or "")
+        # 标记形状/大小/间隔 -> 回填到「特殊设置」页 (v4.22.0)
+        rev_mk = {v: k for k, v in _pl.LINE_MARKERS.items() if v}
+        me_val = None
+        for i, row in enumerate(getattr(self, "_special_rows", [])):
+            s = st.series_for(i)
+            row["marker"].set(rev_mk.get(getattr(s, "marker", None), ""))
+            _ms = getattr(s, "markersize", None)
+            row["msize"].set("" if _ms is None else f"{_ms:g}")
+            _me = getattr(s, "markevery", None)
+            if _me and me_val is None:
+                me_val = int(_me)
+        if me_val is not None and hasattr(self, "sp_markevery_var"):
+            self.sp_markevery_var.set(str(me_val))
 
     # ------------------------------------------------------------------
     def on_style_preview(self):
@@ -3775,6 +5685,120 @@ class App(tk.Tk):
         self._run_le_fixed(self.basic_lefix_param_var, self.basic_lefix_vals_var,
                            self.basic_lefix_result, self.basic_lefix_btn)
 
+    # ==================================================================
+    # Lyapunov 谱收敛检验 (随采样时长 T) —— 评审人要求的可复现证据
+    # ==================================================================
+    def on_calc_le_convergence(self):
+        """收敛检验: 在多个 T_win 下各算一次 Lyapunov 谱, 看是否收敛 + Liouville 校验"""
+        if self.worker is not None and self.worker.is_alive():
+            messagebox.showwarning("提示", "有分析正在进行, 请先停止或等待完成")
+            return
+        system = self.on_parse()
+        if system is None:
+            return
+        # 分数阶 (0<α<1) 自本版起已支持 Lyapunov 指数谱: 统一入口
+        # engine.lyapunov_spectrum 自动转交 fengine (Caputo PECE +
+        # 变分方程 D^αΦ = JΦ + 分段重启 QR), 不再拦截分数阶系统。
+        # 注意: 分数阶 LE 是有限时间量, 收缩方向渐近 → 0,
+        # ΣL = ⟨∇·F⟩ 的 Liouville 强自检不适用 (结果中另行标注)。
+        raw = self.basic_le_conv_wins_var.get().replace("，", ",")
+        tws = []
+        for tok in [s for s in raw.split(",") if s.strip()]:
+            try:
+                v = float(tok)
+                if v <= 0:
+                    raise ValueError
+                tws.append(v)
+            except ValueError:
+                messagebox.showerror("设置错误", f"T_win '{tok}' 须为正数字")
+                return
+        if not tws:
+            messagebox.showwarning("提示", "请至少给一个 T_win, 如 100,200,400,800")
+            return
+        try:
+            t_trans = float(self.le_trans_var.get())
+            dt = float(self.le_dt_var.get())
+        except ValueError:
+            messagebox.showerror("设置错误", "瞬态时长/步长必须为数字")
+            return
+        ic_list = self._get_ic_list()
+        ic = ic_list[0] if ic_list else [0.95, 0.95, 0.0]
+
+        self.token = CancelToken()
+        self.token.set_progress_cb(lambda frac, msg: self.msgq.put(
+            ("progress", frac, msg)))
+        self._lefix_result_to("收敛检验中 …\n" + ", ".join(f"T={v:g}" for v in tws),
+                              self.basic_lefix_result)
+        self.basic_le_conv_btn.configure(state=tk.DISABLED)
+        self._log(f"[LE 收敛] T_win={tws}, T_trans={t_trans:g}, dt={dt:g}")
+
+        def work():
+            from dynanasys import engine, plotting
+            try:
+                data = engine.lyapunov_convergence(
+                    system, tws, ic=ic, t_trans=t_trans, dt=dt,
+                    token=self.token)
+                lines = ["=== Lyapunov 谱收敛性检验 (随采样时长 T) ===",
+                         f"T_trans={t_trans:g}, dt={dt:g}, "
+                         f"ic=({', '.join(f'{v:g}' for v in ic)})", ""]
+                hdr = (f"{'T_win':>8} " +
+                       " ".join(f"L{k+1:>10}" for k in range(system.dim)) +
+                       f" {'ΣL':>10} {'⟨∇·F⟩':>10} {'|Δ|':>9}  判读")
+                lines.append(hdr)
+                lines.append("-" * len(hdr))
+                le_rows, avg_rows = [], []
+                for rec in data:
+                    if rec["le"] is None:
+                        lines.append(f"{rec['t_win']:>8.0f}  (失败/发散)")
+                        continue
+                    le = rec["le"]
+                    le_rows.append(le)
+                    avg_rows.append(rec["avg_div"])
+                    row = " ".join(f"{le[k]:>+10.4f}" for k in range(system.dim))
+                    ad = rec["avg_div"]
+                    ad_s = f"{ad:>+10.4f}" if ad == ad else f"{'nan':>10}"
+                    de = rec["liouville_err"]
+                    de_s = f"{abs(de):>9.4f}" if de == de else f"{'nan':>9}"
+                    kind, _ = classify_lyapunov(le)
+                    lines.append(f"{rec['t_win']:>8.0f} {row} "
+                                 f"{rec['sum_le']:>+10.4f} {ad_s} {de_s}  {kind}")
+                lines.append("")
+                ok = [r for r in data if r["le"] is not None]
+                if len(ok) >= 2:
+                    l1 = [r["le"][0] for r in ok]
+                    drift = max(l1) - min(l1)
+                    lines.append(
+                        f"收敛判读: L1 在所列 T 上漂移 {drift:+.4f}"
+                        f"({'已收敛' if drift < 0.01 else '仍漂移, 建议加长 T'}); "
+                        f"自治连续流必含一个精确零指数(沿流方向), "
+                        f"在排序谱中表现为某个 Lᵢ→0(对 3 维系统常是中间的 L2)。")
+                if getattr(system, "is_fractional", False):
+                    lines.append("注: 分数阶 (α<1) 收缩方向按 t^(−α) 代数衰减, "
+                                 "Σλᵢ = ⟨∇·F⟩ 的 Liouville 强自检不成立; "
+                                 "表中 ⟨∇·F⟩ 与 |Δ| 已置为 nan, 请勿据此判错。")
+                else:
+                    lines.append("Liouville 检验: Σλᵢ 与 ⟨∇·F⟩ 偏差 |Δ| 应 ≪ 1; "
+                                 "若偏大, 检查发散/积分步长。")
+                figs = []
+                if len(le_rows) >= 2:
+                    try:
+                        figs = plotting.plot_lyapunov_convergence(
+                            [r["t_win"] for r in ok],
+                            np.vstack(le_rows),
+                            avg_divs=np.array(avg_rows))
+                    except Exception as exc:
+                        lines.append(f"[绘图跳过] {exc}")
+                self.msgq.put(("leconv", "\n".join(lines), figs))
+            except RuntimeError as exc:
+                if "中止" in str(exc):
+                    self.msgq.put(("leconv", "[已中止] 收敛检验", []))
+                else:
+                    self.msgq.put(("leconv", f"[错误] {exc}", []))
+            except Exception as exc:
+                self.msgq.put(("leconv", f"[错误] {exc}", []))
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _run_le_fixed(self, pvar, vvar, result_w, btn_w):
         """对给定的一组参数值 (c1, c2, ...) 逐点计算 Lyapunov 谱
 
@@ -3787,14 +5811,11 @@ class App(tk.Tk):
         system = self.on_parse()
         if system is None:
             return
-        if getattr(system, "is_fractional", False):
-            messagebox.showwarning(
-                "分数阶系统",
-                "Lyapunov 指数按约定只在 α=1 时给出。\n\n"
-                "分数阶 (0<α<1) 的变分方程是 D^αδ = Jδ, 需在 Grünwald-Letnikov "
-                "离散的增广映射上求解, 与整数阶的 Benettin + QR 算法不同。\n"
-                "请把阶数 α 设为 1 后再计算。")
-            return
+        # 分数阶 (0<α<1) 自本版起已支持 Lyapunov 指数谱: 统一入口
+        # engine.lyapunov_spectrum 自动转交 fengine (Caputo PECE +
+        # 变分方程 D^αΦ = JΦ + 分段重启 QR), 不再拦截分数阶系统。
+        # 注意: 分数阶 LE 是有限时间量, 收缩方向渐近 → 0,
+        # ΣL = ⟨∇·F⟩ 的 Liouville 强自检不适用 (结果中另行标注)。
         pname = pvar.get().strip()
         if not pname:
             messagebox.showwarning("提示", "该系统没有参数, 无法计算 Lyapunov 指数")
@@ -3841,6 +5862,10 @@ class App(tk.Tk):
                     ic=ic, t_trans=t_trans, t_win=t_win, dt=dt,
                     token=self.token)
                 lines = ["计算结果:"]
+                if getattr(system, "is_fractional", False):
+                    lines.append("注: 分数阶 (α<1) LE 为有限时间指数 (Caputo PECE + "
+                                 "变分方程 D^αΦ = JΦ + 分段重启 QR); 收缩方向渐近 → 0, "
+                                 "ΣL = ⟨∇·F⟩ 的 Liouville 强自检不适用。")
                 for c, row in zip(vals, le):
                     ls = ", ".join(f"L{k+1}={row[k]:+.4f}"
                                    for k in range(len(row)))
@@ -3966,6 +5991,23 @@ class App(tk.Tk):
                                    command=self.on_basic_le_fixed)
         self.basic_lefix_btn.pack(side=tk.LEFT)
         ttk.Label(act, text=" 瞬态/采样时长/步长 沿用「基础性分析」页谱设置",
+                  foreground="#666").pack(side=tk.LEFT)
+
+        # ---------- 收敛检验 (随采样时长 T) ----------
+        convf = ttk.Frame(lfx)
+        convf.grid(row=2, column=0, columnspan=4, sticky=tk.W, pady=(4, 0))
+        ttk.Label(convf, text="收敛 T_win:").pack(side=tk.LEFT)
+        self.basic_le_conv_wins_var = tk.StringVar(value="100,200,400,800")
+        tk.Entry(convf, textvariable=self.basic_le_conv_wins_var, width=18,
+                 relief=tk.GROOVE).pack(side=tk.LEFT, padx=(2, 4))
+        self.basic_le_conv_btn = tk.Button(convf, text="收敛检验 (随 T)",
+                                     bg="#6a1b9a", fg="white",
+                                     activebackground="#4a148c",
+                                     activeforeground="white",
+                                     relief=tk.FLAT, padx=10, cursor="hand2",
+                                     command=self.on_calc_le_convergence)
+        self.basic_le_conv_btn.pack(side=tk.LEFT)
+        ttk.Label(convf, text=" 自动校验 Liouville (ΣL=⟨∇·F⟩)",
                   foreground="#666").pack(side=tk.LEFT)
 
         # ---------- Kaplan-Yorke 维数 ----------
@@ -4095,6 +6137,14 @@ class App(tk.Tk):
                   text="步数=区间被分成的段数(实际点数=步数+1); "
                        "瞬态要足够长, 否则未收敛的振荡会被误判为周期轨").grid(
             row=8, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
+
+        # 方案 A: 以平衡点为截面(修复收敛段空白)。默认不选中=原 z=0 方案;
+        # 选中后复用「庞加莱截面组」的截面轴/记录轴设置, 把截面卡在平衡点坐标上。
+        self.bif_eq_section_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            sf, text="以平衡点为截面（收敛段）",
+            variable=self.bif_eq_section_var).grid(
+            row=9, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
 
         # ---------- 右栏上排: 「判定参数」与「精确定位」**并排**两列 ----------
         # 两者竖着堆时右栏比左栏高出约 120px —— 那部分高度是纯浪费,
@@ -4951,11 +7001,12 @@ class App(tk.Tk):
                     (float(parts[2]), float(parts[3])))
 
         return AnalysisConfig(
-            ic_list=self._get_ic_list(),
+            ic_list=self._effective_ic_list(),
             t_end=f(self.t_end_var, 300.0),
             n_points=i(self.npts_var, 14000),
             plot_t0=opt_f(self.plot_t0_var),
             plot_t1=opt_f(self.plot_t1_var),
+            plot_specs=self._collect_special_specs(),
             ts_ypad=f(self.ts_ypad_var, 0.0),
             do_time=self.do_time.get(),
             do_phase2d=self.do_phase2d.get(),
@@ -4994,6 +7045,7 @@ class App(tk.Tk):
             # v1.15.0 分岔点标注: 引擎② 精确定位结果, 勾选后才传。
             # 未勾选 -> None -> plot_bifurcation 不画任何标注(与旧版一致)。
             bf_marks=self._collect_bif_marks(),
+            bf_eq_section=self.bif_eq_section_var.get(),
             le_param=self.le_param_var.get(),
             le_start=f(self.le_start_var, 0.5),
             le_end=f(self.le_end_var, 4.0),
@@ -5023,6 +7075,11 @@ class App(tk.Tk):
             basin_t_trans=f(self.basin_ttrans_var, 20.0),
             basin_t_end=f(self.basin_tend_var, 60.0),
             basin_dt=f(self.basin_dt_var, 0.005),
+            basin_legend_actual=self.basin_legend_actual_var.get(),
+            basin_labels=self.basin_labels_var.get().strip(),
+            basin_classify=self.basin_classify_var.get(),
+            basin_window=i(self.basin_win_var, 1000),
+            basin_wstride=i(self.basin_wstride_var, 4),
             do_scan2d=self.do_scan2d.get(),
             scan_p1=(self.scan_p1_var.get().strip() or None),
             scan_p2=(self.scan_p2_var.get().strip() or None),
@@ -5047,7 +7104,31 @@ class App(tk.Tk):
             dpi=i(self.dpi_var, 300),
             fig_size=self._fig_size_inch(),
             style=self._collect_style(),
+            basin_eq_styles=self._collect_basin_eq_styles(),
         )
+
+    def _collect_basin_eq_styles(self):
+        """收集「平衡点/类别样式」面板的 9 组(E0–E5 + limit cycle/chaos + outside;
+        颜色/符号/大小); 留空项不进 dict。槽位索引与盆图标签槽位一一对应
+        (6=极限环, 7=混沌, 8=outside)。"""
+        from dynanasys import plotting as _pl_bf
+        out = []
+        for _cv, _mv, _sv in getattr(self, "basin_eq_style_vars", []):
+            _c = _cv.get().strip()
+            _m = _mv.get().strip()
+            _s = _sv.get().strip()
+            _d = {}
+            if _c:
+                _d["color"] = _c
+            if _m:
+                _d["marker"] = _pl_bf.SCATTER_MARKERS.get(_m, ("o",))[0]
+            if _s:
+                try:
+                    _d["size"] = float(_s)
+                except ValueError:
+                    pass
+            out.append(_d)
+        return out
 
     # ==================================================================
     # 运行
@@ -5230,6 +7311,14 @@ class App(tk.Tk):
                         (self.basic_lefix_result, self.basic_lefix_btn))
                     self._lefix_result_to(msg[1], result_w)
                     btn_w.configure(state=tk.NORMAL)
+                elif kind == "leconv":
+                    self._lefix_result_to(msg[1], self.basic_lefix_result)
+                    self.basic_le_conv_btn.configure(state=tk.NORMAL)
+                    if msg[2]:
+                        self._append_cx_figs(msg[2])
+                    self.prog["value"] = 100
+                    self.prog_lbl.configure(text="完成")
+                    self._log("[LE 收敛检验] 完成")
                 elif kind == "bifscan":
                     self._set_bif_result(msg[1])
                     self._bif_running(False)
@@ -5287,6 +7376,23 @@ class App(tk.Tk):
                     self._log(("[复杂性分析] " if kind == "complexity"
                                else "[复杂性分析·扫描] ")
                               + (txt.splitlines()[0] if txt else ""))
+                elif kind == "lyapcoeff":
+                    _, _figs, txt = msg
+                    self._set_lyapcoeff_result(txt)
+                    if _figs:
+                        self._append_cx_figs(_figs)
+                    self.prog["value"] = 100
+                    self.prog_lbl.configure(text="完成")
+                    self._set_running(False)
+                    if getattr(self, "lyc_run_btn", None) is not None:
+                        self.lyc_run_btn.configure(state=tk.NORMAL)
+                    if getattr(self, "lyc_stop_btn", None) is not None:
+                        self.lyc_stop_btn.configure(state=tk.DISABLED)
+                    if getattr(self, "lyc_l1spec_btn", None) is not None:
+                        self.lyc_l1spec_btn.configure(state=tk.NORMAL)
+                    self._log("[第一 Lyapunov 系数] "
+                              + (txt.splitlines()[0] if txt else ""))
+
                 elif kind == "codim":
                     _, figs, txt = msg
                     self._set_codim_result(txt)
@@ -5336,6 +7442,15 @@ class App(tk.Tk):
                     self.hc_run_btn.configure(state=tk.NORMAL)
                     self._log("[同宿/异宿轨检测] " + (txt.splitlines()[0]
                                                      if txt else ""))
+                elif kind == "conservative":
+                    _, figs, txt = msg
+                    self._set_cons_result(txt)
+                    if figs:
+                        self._append_cx_figs(figs)
+                    self._set_running(False)
+                    self.cons_run_btn.configure(state=tk.NORMAL)
+                    self._log("[守恒系统] " + (txt.splitlines()[0]
+                                              if txt else ""))
                 elif kind == "dde":
                     _, figs, txt = msg
                     self._set_dde_result(txt)
@@ -5443,6 +7558,7 @@ class App(tk.Tk):
         if size:
             fig.set_size_inches(*size)
         try:
+            fig.tight_layout()  # 防 y 轴标签(x(t)/z)刻度位数多时被裁
             fig.savefig(path, dpi=int(self.dpi_var.get()), facecolor="white")
             self._log(f"[另存] {path}")
         except Exception as exc:
@@ -5489,6 +7605,7 @@ class App(tk.Tk):
                 if size:
                     fig.set_size_inches(*size)
                 try:
+                    fig.tight_layout()  # 防 y 轴标签(x(t)/z)刻度位数多时被裁
                     png = os.path.join(d, base + ".png")
                     svg = os.path.join(d, base + ".svg")
                     fig.savefig(png, dpi=dpi, facecolor="white")
@@ -6913,7 +9030,7 @@ class App(tk.Tk):
             "  · 编辑: 对方程/初值等输入框做剪切/复制/粘贴/全选\n"
             "  · 计算: 平衡点 / 雅可比矩阵 / 特征多项式 / 特征根 /\n"
             "    分数阶稳定性 (Matignon 判据与临界阶数 α*) /\n"
-            "    Lyapunov 指数 (定点与扫描; 仅在 α=1 时有定义) /\n"
+            "    Lyapunov 指数谱 (定点与扫描; 整数阶 / 分数阶均可) /\n"
             "    Kaplan-Yorke 维数\n"
             "  · 作图: 单独运行某一类图 (含功率谱/吸引子盆/\n"
             "    双参数扫描/分形维), 不必反复勾选\n\n"
@@ -7330,10 +9447,10 @@ def self_test(log_path=None):
                            "dz/dt = x*y-8/3*z"], ["x", "y", "z"], {},
                           alpha=0.9))
         except ValueError:
-            pass                                  # 预期: α<1 拒绝计算
+            pass                                  # 预期: α=1 专用封装拒绝 α<1
         else:
-            raise RuntimeError("α<1 时应拒绝计算 Lyapunov 指数")
-        return f"Lorenz λ_max = {lam:+.4f} (α=1); α<1 时按约定拒绝并提示"
+            raise RuntimeError("α<1 时应被 α=1 专用封装拒绝 (通用入口见 engine.lyapunov_spectrum)")
+        return f"Lorenz λ_max = {lam:+.4f} (α=1, 专用封装); α<1 请用统一入口"
 
     check("α=1 最大 Lyapunov 指数", _le_alpha1)
 

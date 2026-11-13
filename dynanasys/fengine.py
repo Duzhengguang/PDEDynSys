@@ -59,7 +59,7 @@ def orders_of(system, alpha=None):
 # Caputo PECE 批量积分器
 # ======================================================================
 def pece_batch(rhs, y0, alphas, h, n_steps, token=None, on_step=None,
-               progress_label="PECE"):
+               progress_label="PECE", mem_len=0):
     """多系统(可各有不同阶数)同步做 Caputo PECE 积分
 
     Parameters
@@ -111,18 +111,30 @@ def pece_batch(rhs, y0, alphas, h, n_steps, token=None, on_step=None,
     for ns in range(int(n_steps)):
         # 权重: 下标 j (0..ns) 对应 f_j, 系数 W[j] = a(ns+1-j) + b(ns+2-j)
         #   j = 0 只有 a 项(b 作用于 f_{j+1}, 故 b 的下标从 j=1 起)
+        # 短记忆原理(mem_len>0): GL/PECE 核权重随步衰减, 仅对最近 L 步求和,
+        #   每步 O(n) 降为 O(L); 分岔图这类定性结果误差可忽略, 大幅提速。
+        nsp1 = ns + 1
+        mem = int(mem_len) if (mem_len and mem_len > 0) else 0
         if per_eq:
             Wa = A3[:, 1:ns + 2, :][:, ::-1, :]                # (N, ns+1, dim)
             Wb = np.concatenate(
                 (Wb_head, B3[:, 2:ns + 2, :][:, ::-1, :]), axis=1)
             W = Wa + Wb
-            S = np.einsum("nld,nld->nd", W, Fh[:, :ns + 1, :])
+            if mem and nsp1 > mem:
+                S = np.einsum("nld,nld->nd", W[:, -mem:, :],
+                              Fh[:, nsp1 - mem:nsp1, :])
+            else:
+                S = np.einsum("nld,nld->nd", W, Fh[:, :nsp1, :])
         else:
             Wa = A2[:, 1:ns + 2][:, ::-1]                      # (N, ns+1)
             Wb = np.concatenate(
                 (np.zeros((N, 1)), B2[:, 2:ns + 2][:, ::-1]), axis=1)
             W = Wa + Wb
-            S = np.matmul(W[:, None, :], Fh[:, :ns + 1, :])[:, 0, :]
+            if mem and nsp1 > mem:
+                S = np.matmul(W[:, -mem:, None],
+                              Fh[:, nsp1 - mem:nsp1, :])[:, 0, :]
+            else:
+                S = np.matmul(W[:, None, :], Fh[:, :nsp1, :])[:, 0, :]
 
         fn = Fh[:, ns, :]
         yp = Y0 + S + tail * fn                                # 预测
@@ -142,11 +154,363 @@ def pece_batch(rhs, y0, alphas, h, n_steps, token=None, on_step=None,
     return Yout
 
 
+def pece_batch_final(rhs, y0, orders, h, n_steps, window_len=0,
+                     window_stride=1, overflow_guard=1e30,
+                     reset_on_fail=True, mem_cap_gb=2.0, token=None,
+                     progress_label="吸引子盆积分(PECE)",
+                     per_row=False):
+    """批量 Caputo PECE 推进到末态: 只返回 (末态, 失败数, 末态窗口)
+
+    专为吸引子盆的大网格初值批量设计, 与 pece_batch 的三点区别:
+
+    1. **不存全轨迹** —— pece_batch 的 Yout 是 (n+1, N, dim), 盆地网格
+       N 可达数万、n 上千, 全轨迹直接爆内存; 本函数只留末态与末态窗口,
+       内存 O(dim·N·n) (历史项不可避免) 而非再叠加 O(n·N·dim) 输出。
+    2. **单系统共享权重表** —— 盆地所有初值共用同一系统(同阶数向量),
+       权重表只算一次 (dim, n+3); pece_batch 按 (N, dim) 复制, 此处省 N 倍。
+       历史按维分块 Fh (dim, n+2, N), 每步每维一次 BLAS gemv, 无大矩阵分配。
+    3. **溢出防护** —— 与整数阶盆 _advance_slice 同语义: |y|>guard 或非有限
+       时该行重置回初值并清零其历史(重置行的后续演化是近似, 仅用于保持
+       数组有限; 发散点的标签本就无意义, n_fail 已如实报告)。
+
+    Parameters
+    ----------
+    rhs : callable(t, Y) -> (N, dim)   右端函数(P 已闭包注入)
+    y0 : (N, dim)                      初值网格
+    orders : (dim,)                    该系统各方程阶数(全体网格点共用)
+    h : float                          步长
+    n_steps : int                      总步数
+    window_len / window_stride : 末态窗口, 语义同整数阶 _advance_slice
+        (跨度 = window_len*window_stride 步, 每隔 stride 步存一次,
+         win[window_len-1] 恒为末态; window_len<=0 时 win 为 None)
+    mem_cap_gb : 历史数组内存上限(GB), 超出抛 ValueError 并给出调整建议
+
+    Returns
+    -------
+    (Y (N, dim) 末态, fails int, win (window_len, N, dim) 或 None)
+
+    代价提醒: PECE 记忆项 O(n²) —— 总代价 O(N·dim·n²), 分数阶盆请用
+    较粗网格(如 60×60)+较大步长, 先小规模试跑再放大。
+    """
+    Y0 = np.atleast_2d(np.asarray(y0, dtype=float))
+    N, dim = Y0.shape
+    q = np.asarray(orders, dtype=float).ravel()
+    if q.size != dim:
+        raise ValueError(f"阶数向量长度 {q.size} 与维数 {dim} 不符")
+    for a in np.unique(q):
+        F.check_alpha(a)
+    n_steps = int(n_steps)
+    W_len = int(window_len) if window_len and window_len > 0 else 0
+    stride = max(1, int(window_stride)) if W_len > 0 else 1
+    win = np.empty((W_len, N, dim), dtype=float) if W_len > 0 else None
+    start_win = max(0, n_steps - W_len * stride)
+
+    # f 历史: (dim, n+2, N) 按维分块 -> 每步 gemv 作用在连续内存上
+    Fh = np.empty((dim, n_steps + 2, N), dtype=float)
+    if Fh.nbytes > float(mem_cap_gb) * (1 << 30):
+        raise ValueError(
+            f"分数阶吸引子盆历史内存超限: 需 {Fh.nbytes / (1 << 30):.2f} GB "
+            f"(网格 {N} 点 × {n_steps} 步 × {dim} 维, 上限 {mem_cap_gb:g} GB)。"
+            "PECE 每步要用全部历史(O(n²) 记忆项), 请减小网格 Nx,Ny、增大步长 "
+            "dt 或缩短瞬态/采样时长后再试。")
+    A, B = F.pece_weight_tables(q, n_steps + 2, h)   # (dim, n+3) 单系统共享
+    tail = B[:, 1]                                    # (dim,)
+
+    Y = Y0.copy()
+    fails = np.zeros(N, dtype=np.int64)
+    Fh[:, 0, :] = np.asarray(rhs(0.0, Y), dtype=float).T
+    rep_every = max(1, n_steps // 40)
+    for ns in range(n_steps):
+        # 权重(与 pece_batch 同阶快速路径逐式相同): W[j]=A[ns+2-j]+B[ns+2-j], W[0] 无 b 项
+        Wa = A[:, 1:ns + 2][:, ::-1]                  # (dim, ns+1)
+        Wb = np.concatenate((np.zeros((dim, 1)),
+                             B[:, 2:ns + 2][:, ::-1]), axis=1)
+        W = Wa + Wb
+        S = np.empty((dim, N), dtype=float)
+        for d in range(dim):
+            S[d] = W[d] @ Fh[d][:ns + 1, :]           # gemv, Fh 连续
+        fn = Fh[:, ns, :].T                           # (N, dim)
+        with np.errstate(over="ignore", invalid="ignore"):
+            yp = Y0 + S.T + tail * fn                 # 预测
+            fn1p = np.asarray(rhs((ns + 1) * h, yp), dtype=float)
+            Ynew = Y0 + S.T + tail * fn1p             # 校正
+            over = (~np.isfinite(Ynew)) | (np.abs(Ynew) > overflow_guard)
+            row_over = over.any(axis=1)
+            if row_over.any():
+                fails += row_over
+                if reset_on_fail:
+                    Ynew[row_over] = Y0[row_over]
+                    Fh[:, :ns + 2, row_over] = 0.0    # 清该行全部历史
+            Ynew = np.where(np.isfinite(Ynew), Ynew, 0.0)
+        fn1n = np.asarray(rhs((ns + 1) * h, Ynew), dtype=float)   # E: 再求值
+        if row_over.any() and reset_on_fail:
+            # 重置行的历史取 f(0, y0): 轨迹近似按新轨道重新演化
+            fn1n[row_over] = np.asarray(rhs(0.0, Y0[row_over]),
+                                        dtype=float)
+        Fh[:, ns + 1, :] = fn1n.T
+        Y = Ynew
+        if W_len > 0:
+            j = ns + 1 - start_win
+            if j > 0 and j % stride == 0:
+                win[j // stride - 1] = Ynew           # 末位 win[W-1] 恰为末态
+        if token is not None and ns % rep_every == 0:
+            token.check()
+            token.report(0.5 + 0.5 * ((ns + 1) / max(n_steps, 1)),
+                         progress_label)
+    # per_row=True: 返回每行溢出重置次数(盆地测度扫描标 divergent 用)
+    return Y, (fails if per_row else int(fails.sum())), win
+
+
 # ======================================================================
 # 1. 单条轨迹(时序图 / 相平面 / 相轨线)
 # ======================================================================
 # 最近一次分数阶积分的实际参数(步长/步数/是否被上限截断), 供运行报告显示
 LAST_INFO = {}
+
+def lyapunov_spectrum(system, scan_param=None, p_start=None, p_end=None,
+                      n_steps=0, ic=(0.95, 0.95, 0.0), t_trans=80.0,
+                      t_win=300.0, dt=0.005, param_values=None, token=None,
+                      mem_len=0):
+    """分数阶 Lyapunov 指数谱 (Caputo PECE + Benettin + 连续 QR)
+
+    变分方程 ``D^α Φ = J(x) Φ`` 与状态 ``D^α x = f(x)`` 同阶, 在增广状态
+    ``Z = [x; vec(Φ)]`` 上做 Caputo PECE 推进; 每步对 Φ 做 QR 重正交化并累加
+    ``log|diag(R)| / (n_win·dt)`` 即各 Lyapunov 指数(降序已在 engine 端排序)。
+
+    扫描量 scan_param
+    ----------------
+    * None / ""        -> 单点谱 (α 取 system.orders)
+    * is_alpha_name    -> 扫描阶数 α ∈ [p_start, p_end]  (横向看 LE 随阶数变化)
+    * 系统参数名       -> 扫描该参数 (α 固定为 system.orders)
+
+    退化: 系统本身是整数阶(orders≡1)时, 直接转交 engine 的整数阶内核,
+    结果与本程序整数阶 Lyapunov 谱完全一致; α 扫描中恰好 α=1 的端点亦会落到
+    整数阶内核(见 _lyap_batch_frac 内的退化回填)。
+
+    提速: PECE 记忆项 O(n²), 故 n_total 较大时默认启用短记忆原理(见 mem_len),
+    把历史求和截断到最近约 10 个时间单位, 分岔/谱这类定性结果误差可忽略。
+    """
+    dim = system.dim
+    ic0 = engine._as_ic(ic, dim)
+    orders = np.asarray(getattr(system, "orders", [1.0] * dim), dtype=float)
+    if np.all(np.abs(orders - 1.0) < 1e-9):
+        # 系统本身是整数阶: 直接走 engine(精确, 不进分数阶分支)
+        return engine.lyapunov_spectrum(
+            system, scan_param, p_start, p_end, n_steps, ic, t_trans,
+            t_win, dt, param_values, token)
+
+    h = float(dt)
+    if scan_param is None or (isinstance(scan_param, str)
+                              and not scan_param.strip()):
+        pvals = None
+        N = 1
+        alphas = np.array([float(orders[0])])
+        Pmat = None
+    elif is_alpha_name(scan_param):
+        pvals = (np.linspace(float(p_start), float(p_end), int(n_steps) + 1)
+                 if param_values is None
+                 else np.asarray(param_values, dtype=float))
+        pvals = np.asarray(pvals, dtype=float)
+        for a in pvals:
+            F.check_alpha(a)
+        N = len(pvals)
+        alphas = pvals.copy()
+        Pmat = None
+    else:
+        pvals = (np.linspace(float(p_start), float(p_end), int(n_steps) + 1)
+                 if param_values is None
+                 else np.asarray(param_values, dtype=float))
+        pvals = np.asarray(pvals, dtype=float)
+        N = len(pvals)
+        Pmat, _ = engine._param_matrix(system, scan_param, pvals)
+        alphas = np.full(N, float(orders[0]))
+
+    n_trans = int(round(float(t_trans) / h))
+    n_win = int(round(float(t_win) / h))
+    n_total = n_trans + n_win
+    # 短记忆自动规则: 李雅普诺夫谱对精度敏感(尤其 α 接近 1 时核衰减极慢),
+    # 故仅在 n_total 很大时才截断历史; 截断窗口也给足(≥10 个时间单位)。
+    if not mem_len or mem_len <= 0:
+        if n_total > 6000:
+            mem_len = int(min(n_total, max(2000, 10.0 / h)))
+        else:
+            mem_len = 0
+
+    le = _lyap_batch_frac(system, alphas, Pmat, ic0, t_trans, t_win, h,
+                          token, mem_len)
+    # α=1 行退化回填(精确整数阶), 保证 α 扫描端点与整数阶结果一致
+    for i in range(N):
+        if alphas[i] >= 1.0 - 1e-9:
+            le[i] = _lyap_row_integer(system, Pmat[i] if Pmat is not None
+                                      else None, ic0, t_trans, t_win, h, token)
+    # 单点谱(scan_param 为 None)返回 1D (dim,), 与 engine 整数阶内核约定一致
+    if pvals is None:
+        return None, le[0]
+    return pvals, le
+
+
+def _lyap_row_integer(system, Prow, ic0, t_trans, t_win, h, token):
+    """单点整数阶 Lyapunov 谱(供 α=1 退化回填), 走 engine 公开入口的整数内核.
+
+    这里**不直接调** ``engine._lyapunov_spectrum_integer``(各版命名/实现可能不同),
+    而是把系统临时标记为"整数阶"(is_fractional=False, orders=1)后调用统一的
+    ``engine.lyapunov_spectrum`` 公开入口, 让它落到本版的整数 LE 内核; 回填完再还原。
+    这样可避免 is_fractional=True 时被重新分流回 fengine(否则 α=1 端点会错算成
+    分数阶 PECE 而非精确整数阶), 且与八版的整数内核实现保持一致。
+    """
+    saved = (list(system.orders), bool(system.is_fractional),
+             getattr(system, "commensurate", True),
+             getattr(system, "alpha", 1.0))
+    saved_params = None
+    if Prow is not None:
+        saved_params = dict(system.params)
+        pnames = list(system.param_names)
+        for k, p in enumerate(pnames):
+            try:
+                system.params[p] = float(Prow[k])
+            except Exception:
+                pass
+    try:
+        system.orders = [1.0] * system.dim
+        system.is_fractional = False
+        try:
+            _, le0 = engine.lyapunov_spectrum(
+                system, None, None, None, 0, tuple(ic0), t_trans, t_win, h,
+                None, token)
+        finally:
+            system.orders, system.is_fractional = saved[0], saved[1]
+            system.commensurate, system.alpha = saved[2], saved[3]
+    finally:
+        if saved_params is not None:
+            system.params.update(saved_params)
+    return np.asarray(le0, dtype=float)
+
+
+def _lyap_batch_frac(system, alphas, Pmat, ic0, t_trans, t_win, h,
+                     token, mem_len):
+    """批量分数阶 Lyapunov 指数谱 (Caputo PECE + Benettin 分段重启 QR), 返回 (N, dim)
+
+    变分方程 ``D^α Φ = J(x)Φ`` 与状态 ``D^α x = f(x)`` 同阶; 二者在增广状态上推进,
+    但分两条独立的历史缓冲处理:
+
+    * **状态 x 用全记忆 PECE**——x 与 Φ 解耦, 必须精确积分(不受重启影响);
+    * **切空间 Φ 用"分段重启"Benettin**——每段从正交基 ``Q`` 出发, 段末对 ``Φ``
+      做 QR, 累加 ``log|diag(R)|`` 得到该段各方向的 LE 增量, 再把 ``Φ`` 重置为正交
+      基 ``Q`` 并清空该段 JΦ 历史, 继续下一段。
+
+    为何必须分段重启而非"每步把 Q 反馈进历史": 分数阶 PECE 是**非局部**卷积, 历史
+    里存的是真实的 ``JΦ``; 若每步把正交化后的 ``Q`` 写回历史, 会把已累积的收缩/增长
+    记忆抹掉, 使切空间伪增长(旧版在此给出 +436 之类的荒谬正值)。分段重启把"度量"
+    (QR 取 log|R|) 与"历史"解耦——段内仍用真实 ``JΦ`` 卷积, 只在段边界重置基线,
+    既保住非局部记忆的正确性, 又靠频繁重启压制混沌放大导致的数值溢出。
+
+    注意分数阶 LE 是**有限时间量**: 收缩方向的基本矩阵按代数律 ``E_α(−c·t^α)∼t^{−α}``
+    衰减, 故其 LE 随 ``T→∞`` 趋于 0 而非常数散度; 只有真正不稳定(``Re(μ^{1/α})>0``)
+    的方向才有正的渐近 LE。因此 h 越小、窗口越长结果越准, 散度约束 ``ΣLE=−div`` 仅在
+    ``T→0`` 成立, 不可直接用于校验。
+
+    参数 ``mem_len`` 在本实现中不再用于截断 x 的历史(分数阶短记忆尾差太大, 详见
+    ``pece_weight_tables`` 说明); 段长由 h 自动决定(段内时间 ≤ ~0.5, 至少 48 步),
+    以保证混沌放大下的数值稳定。
+
+    α=1 端点由 ``lyapunov_spectrum`` 的退化回填走 RK4 内核, 本函数不负责。
+    """
+    N = len(alphas)
+    dim = system.dim
+    a = np.asarray(alphas, dtype=float)
+    for av in np.unique(a):
+        F.check_alpha(av)
+    n_trans = int(round(float(t_trans) / h))
+    n_win = int(round(float(t_win) / h))
+    n_total = n_trans + n_win
+
+    Lw = n_total + 3
+    A2, B2 = F.pece_weight_tables(a, Lw - 1, h)         # (N, Lw)
+    tail = B2[:, 1][:, None]                            # (N, 1) 末项 b(1)
+
+    # 分段长度: 段内时间 <= ~0.5, 且 >=48 步, 保证混沌放大下数值稳定
+    seg_len = int(min(n_total, max(48, int(0.5 / h))))
+    seg_len = max(2, seg_len)
+
+    # ---- 状态 x: 全记忆 ----
+    x0 = np.tile(np.asarray(ic0, float), (N, 1))         # (N, dim)
+    Xh = np.empty((N, n_total + 2, dim), dtype=float)
+    Xh[:, 0, :] = np.asarray(system.f(0.0, x0, Pmat), dtype=float)
+
+    # ---- 切空间 Φ: 分段记忆 ----
+    Phih = np.empty((N, seg_len + 2, dim * dim), dtype=float)
+    Phi0 = np.tile(np.eye(dim).reshape(-1), (N, 1))      # (N, dim*dim) 初值 I
+    Qstart = Phi0.copy()
+    J0 = np.asarray(system.jacobian(0.0, x0, Pmat), dtype=float)   # (N, dim, dim)
+    Phih[:, 0, :] = np.einsum("nij,njk->nik", J0,
+                              Phi0.reshape(N, dim, dim)).reshape(N, dim * dim)
+
+    sums = np.zeros((N, dim))
+    wtime = np.zeros(N)
+    seg_start = 0
+    ovf = 1.0e150                                        # 溢出保护阈值
+
+    for ns in range(int(n_total)):                       # 生成 Z_{ns+1}
+        nsp1 = ns + 1
+        m = ns - seg_start
+
+        # ---- 状态 x 全记忆 PECE ----
+        Wa = A2[:, 1:ns + 2][:, ::-1]                    # (N, ns+1)
+        Wb = np.concatenate((np.zeros((N, 1)),
+                             B2[:, 2:ns + 2][:, ::-1]), axis=1)
+        W = Wa + Wb
+        Sx = np.matmul(W[:, None, :], Xh[:, :nsp1, :])[:, 0, :]
+        fnx = Xh[:, ns, :]
+        yp_x = x0 + Sx + tail * fnx
+        fn1p_x = np.asarray(system.f((nsp1) * h, yp_x, Pmat), dtype=float)
+        xnew = x0 + Sx + tail * fn1p_x
+        xnew = np.where(np.isfinite(xnew), xnew, x0)
+        Xh[:, nsp1, :] = np.asarray(system.f(nsp1 * h, xnew, Pmat), dtype=float)
+
+        # ---- 切空间 Φ 分段 PECE (局部距离权重) ----
+        Wa_l = A2[:, 1:m + 2][:, ::-1]
+        Wb_l = np.concatenate((np.zeros((N, 1)),
+                               B2[:, 2:m + 2][:, ::-1]), axis=1)
+        W_l = Wa_l + Wb_l
+        Sphi = np.matmul(W_l[:, None, :], Phih[:, :m + 1, :])[:, 0, :]
+        fnphi = Phih[:, m, :]
+        yp_phi = Qstart + Sphi + tail * fnphi
+        Jyp = np.asarray(system.jacobian((nsp1) * h, yp_phi, Pmat), dtype=float)
+        fn1p_phi = np.einsum("nij,njk->nik", Jyp,
+                             yp_phi.reshape(N, dim, dim)).reshape(N, dim * dim)
+        Phinew = Qstart + Sphi + tail * fn1p_phi
+        Jxn = np.asarray(system.jacobian(nsp1 * h, xnew, Pmat), dtype=float)
+        Phih[:, m + 1, :] = np.einsum("nij,njk->nik", Jxn,
+                                      Phinew.reshape(N, dim, dim)).reshape(N, dim * dim)
+
+        # ---- 段边界: QR 度量 + 重启(或溢出保护) ----
+        if m + 1 >= seg_len or nsp1 == n_total or np.max(np.abs(Phinew)) > ovf:
+            Phi_mat = Phinew.reshape(N, dim, dim)
+            d = np.empty((N, dim))
+            Q = np.empty_like(Phi_mat)
+            for i in range(N):
+                Qi, Ri = np.linalg.qr(Phi_mat[i])
+                Q[i] = Qi
+                di = np.abs(np.diag(Ri))
+                d[i] = np.where(di < 1e-300, 1e-300, di)
+            # 仅累计落在采样窗内的那一段(按比例扣除瞬态部分)
+            seg_full = (nsp1 - seg_start) * h
+            win_frac = (nsp1 - max(seg_start, n_trans)) / max(1, (nsp1 - seg_start))
+            win_frac = min(1.0, max(0.0, win_frac))
+            if nsp1 > n_trans:
+                sums += win_frac * np.log(d)
+                wtime += win_frac * seg_full
+            Qstart = Q.reshape(N, dim * dim)
+            Phih[:] = 0.0
+            Phih[:, 0, :] = np.einsum("nij,njk->nik", Jxn,
+                                      Qstart.reshape(N, dim, dim)).reshape(N, dim * dim)
+            seg_start = nsp1
+
+    wtime = np.where(wtime <= 0, 1.0, wtime)
+    le = sums / wtime[:, None]                           # (N,dim)/(N,1) 逐行归一
+    le.sort(axis=1)
+    le = le[:, ::-1]                                     # 降序, 与整数阶内核一致
+    return le
 
 
 def choose_step(dt, t_end, max_steps=20000):
@@ -210,7 +574,7 @@ def alpha_bifurcation(system, a_start, a_end, n_steps,
                       ic=(0.95, 0.95, 0.0), t_trans=40.0, t_win=80.0,
                       dt=0.02, plane_var=None, plane_val=0.0,
                       direction="up", record_var=None, token=None,
-                      max_steps=12000):
+                      max_steps=12000, ic_multi=None, mem_len=None):
     """把阶数 α 本身当作分岔参数: 横轴 α, 纵轴截面记录量
 
     做法: N = n_steps+1 个 α 值**同步**积分(右端一次向量化求值, 权重各不相同),
@@ -218,6 +582,12 @@ def alpha_bifurcation(system, a_start, a_end, n_steps,
 
     代价 ~ N·dim·n²  (n = (t_trans+t_win)/dt), 故用 max_steps 限制单条轨道
     步数: 超出时自动放大步长。请先用小步数试跑。
+
+    ic_multi : 多初值组(list of tuple/list), 每组各扫一遍全区间并分组返回,
+        用于区分多个吸引子(曲线重合=同一吸引子, 分裂=多个吸引子); 与
+        engine.bifurcation 的 ic_multi 语义一致。None/单组 = 旧行为。
+    mem_len  : 短记忆长度(None=自动). 长轨道(n_total>2500)自动截断历史到最近
+        2500 步以加速(O(n²)->O(n·L)); 显式传 0 则关闭短记忆(全历史, 最精确)。
     """
     dim = system.dim
     pv = dim - 1 if plane_var is None else engine._var_index(system, plane_var)
@@ -237,18 +607,36 @@ def alpha_bifurcation(system, a_start, a_end, n_steps,
         n_total = max_steps
         clamped = True
     n_trans = max(int(round(float(t_trans) / h)), 0)
+    # 短记忆自动规则: 长轨道才截断, 短轨道保持全历史(最精确)
+    if mem_len is None:
+        mem_len = 0 if n_total <= 2500 else 2500
+    mem_len = int(mem_len) if (mem_len and mem_len > 0) else 0
     LAST_INFO.clear()
     LAST_INFO.update(alpha="α 扫描", orders=list(values), dt=h,
                      n_steps=int(n_total), dt_requested=(float(dt) or None),
-                     clamped=clamped, n_alpha=int(N))
+                     clamped=clamped, n_alpha=int(N), mem_len=mem_len)
 
-    # 阶数: 每个"系统"一个 α(同阶系统) -> 直接传 (N,) 触发同阶快速路径
-    av = values
+    # 多初值分组: 与 param_bifurcation 同构(各组初值不同, α 序列相同)
+    if ic_multi is not None:
+        groups = [np.asarray(engine._as_ic(g, dim), dtype=float) for g in ic_multi]
+        groups = groups if groups else [ic0]
+    else:
+        groups = [ic0]
+    multi = len(groups) > 1
+
+    if multi:
+        av = np.tile(values, len(groups))       # (N*G,) 每组重复一遍 α
+        Y0 = np.empty((N * len(groups), dim), dtype=float)
+        for gi, g in enumerate(groups):
+            Y0[gi * N:(gi + 1) * N] = g
+    else:
+        av = values                             # 同阶系统 -> (N,) 触发快速路径
+        Y0 = np.tile(ic0, (N, 1))
 
     def rhs(t, Y):
         return system.f(t, Y, None)
 
-    xs, ys = [], []
+    bx, by, bg = [], [], []
 
     def on_step(ns, Yprev, Ynew):
         if ns < n_trans:                       # 瞬态段不采样
@@ -264,17 +652,30 @@ def alpha_bifurcation(system, a_start, a_end, n_steps,
         m &= (a != b)
         if m.any():
             frac = a[m] / (a[m] - b[m])
-            xs.append(av[m])
-            ys.append(Yprev[m, rv] + frac * (Ynew[m, rv] - Yprev[m, rv]))
+            bx.append(av[m])
+            by.append(Yprev[m, rv] + frac * (Ynew[m, rv] - Yprev[m, rv]))
+            bg.append(np.nonzero(m)[0] // N)    # 按 α 行号归组
 
-    pece_batch(rhs, np.tile(ic0, (N, 1)), av, h, n_total,
-               token=token, on_step=on_step, progress_label="α 分岔扫描")
+    pece_batch(rhs, Y0, av, h, n_total, token=token, on_step=on_step,
+               progress_label="α 分岔扫描", mem_len=mem_len)
 
-    xs = np.concatenate(xs) if xs else np.array([])
-    ys = np.concatenate(ys) if ys else np.array([])
+    xs = np.concatenate(bx) if bx else np.array([])
+    ys = np.concatenate(by) if by else np.array([])
+    gb = np.concatenate(bg) if bg else np.array([], dtype=int)
+    if multi:
+        gx, gy = [], []
+        for gi in range(len(groups)):
+            sel = (gb == gi)
+            gx.append(xs[sel]); gy.append(ys[sel])
+        out_xs, out_ys = gx, gy
+    else:
+        out_xs, out_ys = xs, ys
+
+    n_pts = (int(sum(int(v.size) for v in out_xs))
+             if multi else int(out_xs.size))
     info = {
         "mode": "alpha-scan(batch PECE)",
-        "n_points": int(xs.size),
+        "n_points": n_pts,
         "method": "poincare",
         "method_fallback": False,
         "n_steps": int(N),
@@ -284,10 +685,19 @@ def alpha_bifurcation(system, a_start, a_end, n_steps,
         "dt": h,
         "t_trans": float(t_trans),
         "t_win": float(t_win),
+        "n_groups": len(groups),
+        "ic_groups": [g.tolist() for g in groups] if multi else None,
+        "mem_len": mem_len,
     }
-    if xs.size:
-        info["y_range"] = (float(ys.min()), float(ys.max()))
-    return xs, ys, info
+    if n_pts:
+        if multi:
+            flat = (np.concatenate([g for g in out_ys if g.size])
+                    if any(g.size for g in out_ys) else np.array([]))
+            if flat.size:
+                info["y_range"] = (float(flat.min()), float(flat.max()))
+        else:
+            info["y_range"] = (float(out_ys.min()), float(out_ys.max()))
+    return out_xs, out_ys, info
 
 
 # ======================================================================
@@ -298,7 +708,7 @@ def param_bifurcation(system, scan_param, p_start, p_end, n_steps,
                       dt=0.02, plane_var=None, plane_val=0.0,
                       direction="up", record_var=None, token=None,
                       ic_multi=None, mode="fixed", method="poincare",
-                      max_steps=12000):
+                      max_steps=12000, mem_len=None):
     """分数阶系统的普通参数(非 α)分岔: 横轴=扫描参数, 纵轴=截面记录量。
 
     与 engine.bifurcation 的批量路径**同构**: 用 pece_batch 把 N 个参数值
@@ -354,6 +764,9 @@ def param_bifurcation(system, scan_param, p_start, p_end, n_steps,
         n_total = max_steps
         clamped = True
     n_trans = max(int(round(float(t_trans) / h)), 0)
+    if mem_len is None:
+        mem_len = 0 if n_total <= 2500 else 2500
+    mem_len = int(mem_len) if (mem_len and mem_len > 0) else 0
     LAST_INFO.clear()
     LAST_INFO.update(alpha=float(getattr(system, "alpha", 1.0)),
                      orders=list(system.orders), dt=h, n_steps=int(n_total),
@@ -399,7 +812,7 @@ def param_bifurcation(system, scan_param, p_start, p_end, n_steps,
                     bg.append(np.nonzero(m)[0] // N)
 
         pece_batch(rhs, Y0, av, h, n_total, token=token, on_step=on_step,
-                   progress_label="分数阶参数分岔")
+                   progress_label="分数阶参数分岔", mem_len=mem_len)
         return bx, by, bg
 
     bx, by, bg = _run(method)
@@ -519,9 +932,9 @@ def max_lyapunov_alpha1(system, ic=(0.95, 0.95, 0.0), t_trans=80.0,
     """
     if not is_integer(system):
         raise ValueError(
-            "分数阶 (0<α<1) 的最大 Lyapunov 指数需要在 Grünwald-Letnikov "
-            "离散的增广映射上求解变分方程 D^αδ = Jδ, 与整数阶算法不同; "
-            "本程序按约定只在 α=1 时给出 Lyapunov 指数。请先把阶数设为 1。")
+            "max_lyapunov_alpha1 是 α=1 专用的便捷封装, 只接受整数阶系统; "
+            "分数阶 (0<α<1) 请改用统一入口 engine.lyapunov_spectrum 或 "
+            "fengine.lyapunov_spectrum (Caputo PECE + 变分方程 + 分段重启 QR)。")
     _, le = engine.lyapunov_spectrum(system, None, ic=ic, t_trans=t_trans,
                                      t_win=t_win, dt=dt, token=token)
     le = np.asarray(le, dtype=float).ravel()

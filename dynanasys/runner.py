@@ -47,6 +47,67 @@ def _point_label(idx, ic, dim, italic=True):
     return f"{sym}({coords})"
 
 
+def _apply_ic_windows(results, specs):
+    """按「特殊设置」页签的逐初值点设置, 对每条轨迹独立切片(「特殊设置」页签)
+
+    specs : [dict, ...], 与 results 一一对应
+        use  : 该行是否启用。**未启用 = 完全保持原先默认行为**(不切片)
+        t0/t1: 绝对时间窗两端(留空 = None)
+        stop : 停止方式
+            "无" / "固定时间终点" -> 用 [t0, t1](停止方式为空时的时间区间)
+            "按周期数"     -> 用该轨迹**自身**的周期换算, 画 n 个周期
+            "收敛即停"     -> 积分到稳定(进入周期轨)为止, 再画 n 个周期收尾
+            "相邻穿越间隔" -> 用相邻同向穿越的间隔作周期, 画 n 个周期
+            停止方式**优先于**时间区间: 选了具体停止规则时 t1 被忽略
+            (t0 仍生效, 用于跳过前段瞬态)。
+        n    : 周期数(后三种方式用; 留空 = 只到收敛点为止)
+        eps  : 收敛判据的相对容差(「收敛即停」用)
+        level: 相邻穿越的电平(「相邻穿越间隔」用; None = 用轨迹均值)
+    返回 : (新 results, 说明列表 [(标签, 窗口元组或 None, 估算周期或 None), ...])
+    """
+    if not specs:
+        return results, []
+    windows, notes = [], []
+    for k, (t, traj, label) in enumerate(results):
+        sp = specs[k] if k < len(specs) else None
+        if not sp or not sp.get("use"):
+            windows.append(None)
+            notes.append((label, None, None))
+            continue
+        t0 = sp.get("t0")
+        t1 = sp.get("t1")
+        stop = sp.get("stop") or "无"
+        n = sp.get("n")
+        eps = sp.get("eps")
+        level = sp.get("level")
+        period = None
+        t_conv = None
+        if stop == "按周期数":
+            period = engine.estimate_period(t, traj, 0)
+        elif stop == "相邻穿越间隔":
+            period = engine.crossing_period(t, traj[0], level)
+        elif stop == "收敛即停":
+            t_conv = engine.detect_convergence(
+                t, traj[0], tol=(eps if eps else 0.01))
+            period = engine.estimate_period(t, traj, 0)
+        base = float(t0) if t0 is not None else float(t[0])
+        if stop == "收敛即停" and t_conv is not None:
+            end = t_conv + (float(n) * period if (n and period) else 0.0)
+            win = (t0, end)
+        elif stop in ("按周期数", "相邻穿越间隔") and period and n:
+            win = (t0, base + float(n) * period)
+        else:
+            # 固定时间终点; 或周期估不出来 -> 退回时间窗(不瞎猜)
+            win = (t0, t1)
+        if win[0] is None and win[1] is None:
+            win = None
+        windows.append(win)
+        notes.append((label, win, period))
+    return engine.slice_results_each(results, windows), notes
+
+
+
+
 def kaplan_yorke_dimension(le):
     """由 (降序的) Lyapunov 指数谱算 Kaplan-Yorke (Lyapunov) 维数
 
@@ -308,6 +369,11 @@ class AnalysisConfig:
                  share_limits=None,
                  # --- 轨迹切片: 只画时间区间 [t0, t1](仅影响时序/相图/三维相图) ---
                  plot_t0=None, plot_t1=None,
+                 # --- 逐初值点显示设置(「特殊设置」页签):
+                 #     每条轨迹一组 (显示起点, 显示终点, 周期数)。
+                 #     终点留空而周期数有值时, 用该轨迹自身的周期把周期数
+                 #     换算成时间窗; 三项都留空 = 该条沿用全局时间窗。 ---
+                 plot_specs=None,
                  # --- 时序图纵轴上下留白(比例系数 k, 留白=k*(变量振幅); 0=现行) ---
                  ts_ypad=0.0,
                  do_poincare=False, do_bifurcation=False, do_lyapunov=False,
@@ -327,6 +393,9 @@ class AnalysisConfig:
                  bf_view=None, bf_xlim=None, bf_ylim=None,
                  # v1.15.0 分岔点标注: 引擎② 精确定位结果(bifmark.collect_marks)
                  bf_marks=None,
+                 # 方案 A: 以平衡点为庞加莱截面(修复收敛段空白)。
+                 # False=原 z=0 单截面(默认); True=截面卡在平衡点坐标上。
+                 bf_eq_section=False,
                 # --- Lyapunov ---
                 le_param="", le_start=0.0, le_end=6.0, le_steps=120,
                 le_t_trans=80.0, le_t_win=300.0, le_dt=0.005,
@@ -339,6 +408,10 @@ class AnalysisConfig:
                 do_basin=False, basin_plane=None, basin_nx=150, basin_ny=150,
                 basin_xr=None, basin_yr=None, basin_t_trans=15.0,
                 basin_t_end=45.0, basin_dt=0.01, basin_ic=None,
+                basin_legend_actual=False,
+                basin_labels=None,
+                basin_eq_styles=None,
+                basin_classify=False, basin_window=0, basin_wstride=4,
                 # 双参数扫描
                 do_scan2d=False, scan_p1=None, scan_p2=None,
                 scan_v1=(0.0, 6.0), scan_v2=(0.0, 6.0), scan_metric="le1",
@@ -359,6 +432,7 @@ class AnalysisConfig:
         self.n_points = int(n_points)
         self.plot_t0 = None if plot_t0 is None else float(plot_t0)
         self.plot_t1 = None if plot_t1 is None else float(plot_t1)
+        self.plot_specs = list(plot_specs) if plot_specs else None
         self.ts_ypad = float(ts_ypad)
         self.do_time = do_time
         self.do_phase2d = do_phase2d
@@ -396,6 +470,7 @@ class AnalysisConfig:
         self.bf_ylim = bf_ylim
         # 分岔点标注(默认 None = 不标注, 行为与旧版完全一致)
         self.bf_marks = bf_marks
+        self.bf_eq_section = bf_eq_section
 
         self.le_param = le_param
         self.le_start = float(le_start)
@@ -422,6 +497,12 @@ class AnalysisConfig:
         self.basin_t_trans = float(basin_t_trans)
         self.basin_t_end = float(basin_t_end)
         self.basin_dt = float(basin_dt)
+        self.basin_legend_actual = basin_legend_actual
+        self.basin_labels = basin_labels
+        self.basin_eq_styles = basin_eq_styles
+        self.basin_classify = bool(basin_classify)
+        self.basin_window = int(basin_window)
+        self.basin_wstride = max(1, int(basin_wstride))
         self.basin_ic = basin_ic
         self.do_scan2d = bool(do_scan2d)
         self.scan_p1 = scan_p1
@@ -516,6 +597,17 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
             sz2 = getattr(st, "bf_size2", None)
             if sz2:
                 kw["ms2"] = float(sz2)
+        if prefix == "pc":
+            # 庞加莱·初值点2 的点型/颜色/大小(留空不传 -> 沿用初值点1)
+            mk2 = getattr(st, "pc_marker2", "")
+            if mk2:
+                kw["marker2"] = mk2
+            col2 = getattr(st, "pc_color2", "")
+            if col2:
+                kw["color2"] = col2
+            sz2 = getattr(st, "pc_size2", None)
+            if sz2:
+                kw["ms2"] = float(sz2)
         return kw
 
     # ---------------- 0. 系统自检 ----------------
@@ -600,9 +692,42 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
         else:
             t0 = float(results[0][0][0]); t1 = float(results[0][0][-1])
             lo = hi = None
+        # ---- 逐初值点独立窗口(「特殊设置」页签) ----
+        # 每条轨迹各画各的: 稳态段不再被同一条周期轨反复描画几十遍,
+        # 虚线/点划的空白被填实(线型失效)的问题由此消除。
+        ic_specs = getattr(cfg, "plot_specs", None)
+        if ic_specs:
+            results, ic_notes = _apply_ic_windows(results, ic_specs)
+            for lab, win, per in ic_notes:
+                # 标签形如 "$P$(0,1)"(斜体 LaTeX), 报告里去掉 $ 更好读
+                lab = str(lab).replace("$", "")
+                if win is None:
+                    report.append(f"    [逐初值显示] {lab}: 未设独立窗口(沿用全局)")
+                else:
+                    a_txt = f"{win[0]:g}" if win[0] is not None else "起始"
+                    b_txt = f"{win[1]:g}" if win[1] is not None else "末尾"
+                    extra_note = f"; 估算周期≈{per:g}" if per else ""
+                    report.append(f"    [逐初值显示] {lab}: 只画 "
+                                  f"{a_txt} ~ {b_txt}{extra_note}")
+            # x 轴范围改取各条轨迹窗口的并集
+            los, his = [], []
+            for (tt, _tr, _lb) in results:
+                if len(tt):
+                    los.append(float(tt[0])); his.append(float(tt[-1]))
+            if los:
+                lo, hi = min(los), max(his)
         # 区间退化成一点时 lo>=hi(零宽度轴会让坐标变换奇异), 退回旧口径 0..t1
         t_plot_start = lo if (lo is not None and hi > lo) else None
         t_plot_end = hi if t_plot_start is not None else t1
+        # 初值点图例字母(「图形设置」页逐初值点): 非空则覆盖默认初值坐标标签;
+        # 空串或 cfg.style 缺省时原样, 与历史版本完全一致(默认出图不变)。
+        if cfg.style is not None:
+            _ss = cfg.style.series_styles
+            results = [(t, traj,
+                        (_ss[i].legend_label
+                         if (i < len(_ss) and _ss[i].legend_label)
+                         else lbl))
+                       for i, (t, traj, lbl) in enumerate(results)]
         data["trajectories"] = results       # 供"导出数据"使用(已切片)
         if cfg.do_time:
             figs += plotting.plot_time_series(results, var_names,
@@ -752,7 +877,10 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                     t_win=cfg.bf_t_win, dt=cfg.bf_dt,
                     plane_var=cfg.pc_plane_var, plane_val=cfg.pc_plane_val,
                     direction=cfg.pc_direction, record_var=cfg.pc_record_var,
-                    token=token)
+                    token=token,
+                    ic_multi=(list(cfg.ic_list)
+                              if len(cfg.ic_list) > 1 else None),
+                    mem_len=None)
                 report.append(
                     f"[α 分岔图] 扫描 α ∈ [{a_start:g}, {a_end:g}]"
                     f" × {info['n_steps']} 步, 采样 {info['n_points']} 点"
@@ -761,10 +889,38 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                 if info.get("y_range"):
                     report.append(f"    {info['record']} 范围 "
                                   f"[{info['y_range'][0]:.3f}, {info['y_range'][1]:.3f}]")
-                if xs.size:
+                has_data = (any(np.asarray(v).size for v in xs)
+                            if isinstance(xs, (list, tuple)) else bool(xs.size))
+                if has_data:
+                    n_grp = int(info.get("n_groups", 1) or 1)
+                    glabels = ([_point_label(i, g, system.dim)
+                                for i, g in enumerate(info["ic_groups"])]
+                               if n_grp > 1 else None)
                     figs += plotting.plot_bifurcation(
                         xs, ys, r"\alpha", info["record"], view=cfg.bf_view,
-                        **scatter_kw("bf"))
+                        xlim=cfg.bf_xlim, ylim=cfg.bf_ylim,
+                        group_labels=glabels, **scatter_kw("bf"))
+                    if n_grp > 1:
+                        report.append(
+                            f"    [多初值] 共 {n_grp} 组初值各扫一遍全区间, "
+                            f"曲线重合=同一吸引子, 明显分裂=存在多个吸引子")
+                        if info.get("ic_groups"):
+                            for gi, g in enumerate(info["ic_groups"], 1):
+                                report.append(f"      组{gi}: "
+                                              f"({', '.join(f'{v:g}' for v in g)})")
+                    if cfg.bf_xlim or cfg.bf_ylim:
+                        _rng = []
+                        if cfg.bf_xlim:
+                            _rng.append(f"参数轴 "
+                                        f"[{cfg.bf_xlim[0]:g}, {cfg.bf_xlim[1]:g}]")
+                        if cfg.bf_ylim:
+                            _rng.append(f"{info['record']}轴 "
+                                        f"[{cfg.bf_ylim[0]:g}, {cfg.bf_ylim[1]:g}]")
+                        report.append("    显示范围(仅裁坐标轴, "
+                                      f"扫描与采样仍跑满全区间): {'; '.join(_rng)}")
+                    if info.get("mem_len"):
+                        report.append(f"    短记忆加速已启用: 历史截断到最近 "
+                                      f"{info['mem_len']} 步 (O(n²)->O(n·L))")
             except Exception as exc:
                 if _is_cancel(exc):
                     raise
@@ -784,6 +940,7 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                     plane_var=cfg.pc_plane_var, plane_val=cfg.pc_plane_val,
                     direction=cfg.pc_direction, record_var=cfg.pc_record_var,
                     method=cfg.bf_method, mode=cfg.bf_mode, token=token,
+                    use_eq_section=cfg.bf_eq_section,
                     ic_multi=(list(cfg.ic_list)
                               if len(cfg.ic_list) > 1 else None))
                 report.append(f"[分岔图] 扫描 {info['scan_param']} ∈ "
@@ -859,13 +1016,45 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
 
     # ---------------- 6. Lyapunov 谱 ----------------
     if cfg.do_lyapunov:
+        le_param = cfg.le_param
         if is_frac:
-            # 变分方程是 D^αδ = Jδ, 整数阶 Benettin 不再适用
             report.append(
-                "[Lyapunov 谱] 当前为分数阶系统(α<1), 已跳过。"
-                " 说明: 分数阶的变分方程是 D^αδ = Jδ, 需在 Grünwald-Letnikov "
-                "离散得到的增广映射上求解, 与整数阶算法不同; 按约定本程序只在 "
-                "α=1 时给出 Lyapunov 指数 —— 请把阶数设为 1 再运行本项。")
+                "[Lyapunov 谱] 分数阶: 在 Caputo PECE 增广映射上做 Benettin + "
+                "连续 QR (变分方程 D^αΦ = JΦ), 可扫描阶数 α 或系统参数")
+            try:
+                sp = le_param if (le_param and le_param.strip()) else None
+                sp_name = sp if sp else "α(单点)"
+                pvals, le = engine.lyapunov_spectrum(
+                    system, sp, cfg.le_start, cfg.le_end, cfg.le_steps,
+                    ic=cfg.ic_list[0], t_trans=cfg.le_t_trans,
+                    t_win=cfg.le_t_win, dt=cfg.le_dt, token=token)
+                # 单点谱 (sp=None) 时内核返回 1D (dim,), 统一规整为 (1, dim),
+                # 供报告取值 / CSV 导出 / plot_lyapunov 共用。
+                le = np.asarray(le, dtype=float)
+                if le.ndim == 1:
+                    le = le.reshape(1, -1)
+                data["lyapunov"] = (pvals, le, sp_name)
+                report.append(f"[Lyapunov 谱] 分数阶扫描量={sp_name} "
+                              f"∈ [{cfg.le_start:g}, {cfg.le_end:g}] × "
+                              f"{cfg.le_steps} 步, T_win={cfg.le_t_win:g}, "
+                              f"dt={cfg.le_dt:g}")
+                if pvals is None:
+                    report.append("    单点谱: " + ", ".join(
+                        f"L{k+1}={le[0, k]:+.4f}" for k in range(le.shape[1])))
+                else:
+                    pick = np.linspace(0, len(pvals) - 1,
+                                       min(6, len(pvals))).astype(int)
+                    for i in pick:
+                        report.append(f"    {sp_name}={pvals[i]:.3f}: "
+                                      + ", ".join(f"L{k+1}={le[i, k]:+.4f}"
+                                                  for k in range(le.shape[1])))
+                    n_chaos = int(np.nansum(le[:, 0] > 1e-3))
+                    report.append(f"    其中 λ₁>0 (混沌) 的参数点: {n_chaos}/{len(pvals)}")
+                figs += plotting.plot_lyapunov(pvals, le, sp_name)
+            except Exception as exc:
+                if _is_cancel(exc):
+                    raise
+                report.append(f"[Lyapunov 谱] 失败: {exc}")
         elif not system.param_names:
             report.append("[Lyapunov 谱] 系统没有可调参数, 已跳过")
         else:
@@ -950,13 +1139,41 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                 system, plane_vars=pidx, x_range=xr, y_range=yr,
                 n_x=cfg.basin_nx, n_y=cfg.basin_ny,
                 ic=cfg.basin_ic, dt=cfg.basin_dt,
-                t_trans=cfg.basin_t_trans, t_end=cfg.basin_t_end, token=token)
+                t_trans=cfg.basin_t_trans, t_end=cfg.basin_t_end, token=token,
+                window_len=(cfg.basin_window if cfg.basin_classify else 0),
+                classify_non_eq=cfg.basin_classify,
+                window_stride=cfg.basin_wstride)
+            b["info"]["legend_actual"] = cfg.basin_legend_actual
+            # 用户自定义图例字母(逗号分隔 -> list[str]); 空串/None -> 不覆盖系统默认
+            _basin_labels = None
+            if cfg.basin_labels:
+                _raw = [s.strip() for s in
+                        str(cfg.basin_labels).replace("，", ",").split(",")
+                        if s.strip()]
+                _basin_labels = _raw or None
+            b["info"]["eq_labels"] = _basin_labels
+            b["info"]["eq_styles"] = cfg.basin_eq_styles
             figs += plotting.plot_basin(b["X"], b["Y"], b["basin"], b["info"])
             cnt = b["counts"]
-            report.append(f"[吸引子盆] 平面 {pv[0]}-{pv[1]}, "
-                          f"{cfg.basin_nx}×{cfg.basin_ny} 网格: "
-                          f"标签外(非平衡点吸引)像元 {cnt[-1] if cnt else 0}, "
-                          f"失衡/发散 {b['info']['n_fail']}")
+            _bi = b["info"]
+
+            def _cnt(_lab):
+                # counts 按标签值索引; 标签未在网格中出现时 K 可能小于该标签值
+                return cnt[_lab] if isinstance(_lab, int) and _lab < len(cnt) else 0
+
+            if _bi.get("classify_non_eq"):
+                report.append(
+                    f"[吸引子盆] 平面 {pv[0]}-{pv[1]}, "
+                    f"{cfg.basin_nx}×{cfg.basin_ny} 网格: "
+                    f"极限环 {_cnt(_bi.get('lim_label'))}, "
+                    f"混沌 {_cnt(_bi.get('chaos_label'))}, "
+                    f"标签外 {_cnt(_bi.get('outside_label'))}, "
+                    f"失衡/发散 {_bi['n_fail']}")
+            else:
+                report.append(f"[吸引子盆] 平面 {pv[0]}-{pv[1]}, "
+                              f"{cfg.basin_nx}×{cfg.basin_ny} 网格: "
+                              f"标签外(非平衡点吸引)像元 {cnt[-1] if cnt else 0}, "
+                              f"失衡/发散 {_bi['n_fail']}")
         except Exception as exc:
             if _is_cancel(exc):
                 raise
@@ -1166,6 +1383,17 @@ def _run_all_stochastic_impl(system, cfg, token=None, log=print):
             sz2 = getattr(st, "bf_size2", None)
             if sz2:
                 kw["ms2"] = float(sz2)
+        if prefix == "pc":
+            # 庞加莱·初值点2 的点型/颜色/大小(留空不传 -> 沿用初值点1)
+            mk2 = getattr(st, "pc_marker2", "")
+            if mk2:
+                kw["marker2"] = mk2
+            col2 = getattr(st, "pc_color2", "")
+            if col2:
+                kw["color2"] = col2
+            sz2 = getattr(st, "pc_size2", None)
+            if sz2:
+                kw["ms2"] = float(sz2)
         return kw
 
     # ---------------- 0. 系统自检 ----------------
@@ -1266,6 +1494,30 @@ def _run_all_stochastic_impl(system, cfg, token=None, log=print):
         else:
             ts0 = float(results[0][0][0]); ts1 = float(results[0][0][-1])
             lo = hi = None
+        # ---- 逐初值点独立窗口(「特殊设置」页签) ----
+        # 每条轨迹各画各的: 稳态段不再被同一条周期轨反复描画几十遍,
+        # 虚线/点划的空白被填实(线型失效)的问题由此消除。
+        ic_specs = getattr(cfg, "plot_specs", None)
+        if ic_specs:
+            results, ic_notes = _apply_ic_windows(results, ic_specs)
+            for lab, win, per in ic_notes:
+                # 标签形如 "$P$(0,1)"(斜体 LaTeX), 报告里去掉 $ 更好读
+                lab = str(lab).replace("$", "")
+                if win is None:
+                    report.append(f"    [逐初值显示] {lab}: 未设独立窗口(沿用全局)")
+                else:
+                    a_txt = f"{win[0]:g}" if win[0] is not None else "起始"
+                    b_txt = f"{win[1]:g}" if win[1] is not None else "末尾"
+                    extra_note = f"; 估算周期≈{per:g}" if per else ""
+                    report.append(f"    [逐初值显示] {lab}: 只画 "
+                                  f"{a_txt} ~ {b_txt}{extra_note}")
+            # x 轴范围改取各条轨迹窗口的并集
+            los, his = [], []
+            for (tt, _tr, _lb) in results:
+                if len(tt):
+                    los.append(float(tt[0])); his.append(float(tt[-1]))
+            if los:
+                lo, hi = min(los), max(his)
         # 区间退化成一点时 lo>=hi(零宽度轴会让坐标变换奇异), 退回旧口径 0..t1
         t_plot_start = lo if (lo is not None and hi > lo) else None
         t_plot_end = hi if t_plot_start is not None else ts1
