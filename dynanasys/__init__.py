@@ -25,7 +25,7 @@ from . import engine, plotting, models, fractional, fengine, sde
 from . import bifscan, bifpoint, floquet
 from . import complexity
 
-__version__ = "4.40.9"
+__version__ = "4.40.10"
 
 __all__ = ["ODESystem", "EquationParseError", "StochasticSystem",
            "engine", "plotting", "models",

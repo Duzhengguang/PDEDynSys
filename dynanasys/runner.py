@@ -880,7 +880,7 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                     token=token,
                     ic_multi=(list(cfg.ic_list)
                               if len(cfg.ic_list) > 1 else None),
-                    mem_len=None)
+                    mem_len=0)   # 分岔默认全历史, 禁用短记忆(见 fengine)
                 report.append(
                     f"[α 分岔图] 扫描 α ∈ [{a_start:g}, {a_end:g}]"
                     f" × {info['n_steps']} 步, 采样 {info['n_points']} 点"
@@ -919,8 +919,9 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                         report.append("    显示范围(仅裁坐标轴, "
                                       f"扫描与采样仍跑满全区间): {'; '.join(_rng)}")
                     if info.get("mem_len"):
-                        report.append(f"    短记忆加速已启用: 历史截断到最近 "
-                                      f"{info['mem_len']} 步 (O(n²)->O(n·L))")
+                        report.append(f"    警告: 已显式启用短记忆(最近 "
+                                      f"{info['mem_len']} 步), α<1 时分岔定性"
+                                      f"结果可能失真, 仅供性能对照")
             except Exception as exc:
                 if _is_cancel(exc):
                     raise

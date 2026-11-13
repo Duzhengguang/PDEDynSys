@@ -112,7 +112,8 @@ def pece_batch(rhs, y0, alphas, h, n_steps, token=None, on_step=None,
         # 权重: 下标 j (0..ns) 对应 f_j, 系数 W[j] = a(ns+1-j) + b(ns+2-j)
         #   j = 0 只有 a 项(b 作用于 f_{j+1}, 故 b 的下标从 j=1 起)
         # 短记忆原理(mem_len>0): GL/PECE 核权重随步衰减, 仅对最近 L 步求和,
-        #   每步 O(n) 降为 O(L); 分岔图这类定性结果误差可忽略, 大幅提速。
+        #   每步 O(n) 降为 O(L)。注意 α<1 时截断尾差 O(L^{-α}) 会显著改变
+        #   分岔定性结构, 故分岔入口默认不启用(见 alpha_bifurcation)。
         nsp1 = ns + 1
         mem = int(mem_len) if (mem_len and mem_len > 0) else 0
         if per_eq:
@@ -131,7 +132,7 @@ def pece_batch(rhs, y0, alphas, h, n_steps, token=None, on_step=None,
                 (np.zeros((N, 1)), B2[:, 2:ns + 2][:, ::-1]), axis=1)
             W = Wa + Wb
             if mem and nsp1 > mem:
-                S = np.matmul(W[:, -mem:, None],
+                S = np.matmul(W[:, None, -mem:],
                               Fh[:, nsp1 - mem:nsp1, :])[:, 0, :]
             else:
                 S = np.matmul(W[:, None, :], Fh[:, :nsp1, :])[:, 0, :]
@@ -287,8 +288,8 @@ def lyapunov_spectrum(system, scan_param=None, p_start=None, p_end=None,
     结果与本程序整数阶 Lyapunov 谱完全一致; α 扫描中恰好 α=1 的端点亦会落到
     整数阶内核(见 _lyap_batch_frac 内的退化回填)。
 
-    提速: PECE 记忆项 O(n²), 故 n_total 较大时默认启用短记忆原理(见 mem_len),
-    把历史求和截断到最近约 10 个时间单位, 分岔/谱这类定性结果误差可忽略。
+    记忆: 状态 x 一律用全记忆 PECE(见 _lyap_batch_frac 说明); 形参 mem_len
+    仅为接口兼容保留, 不再用于截断历史, 分岔入口亦默认关闭短记忆。
     """
     dim = system.dim
     ic0 = engine._as_ic(ic, dim)
@@ -586,8 +587,9 @@ def alpha_bifurcation(system, a_start, a_end, n_steps,
     ic_multi : 多初值组(list of tuple/list), 每组各扫一遍全区间并分组返回,
         用于区分多个吸引子(曲线重合=同一吸引子, 分裂=多个吸引子); 与
         engine.bifurcation 的 ic_multi 语义一致。None/单组 = 旧行为。
-    mem_len  : 短记忆长度(None=自动). 长轨道(n_total>2500)自动截断历史到最近
-        2500 步以加速(O(n²)->O(n·L)); 显式传 0 则关闭短记忆(全历史, 最精确)。
+    mem_len  : 短记忆长度。**分岔图默认全历史(0)**——Caputo 权重按 t^{-α}
+        幂律衰减, 截断尾差 O(L^{-α}) 会造出低 α 伪水平线与 1e27 量级野点;
+        仅显式传入正数时才启用, 供性能/回归对照用, 不保证定性正确。
     """
     dim = system.dim
     pv = dim - 1 if plane_var is None else engine._var_index(system, plane_var)
@@ -607,9 +609,9 @@ def alpha_bifurcation(system, a_start, a_end, n_steps,
         n_total = max_steps
         clamped = True
     n_trans = max(int(round(float(t_trans) / h)), 0)
-    # 短记忆自动规则: 长轨道才截断, 短轨道保持全历史(最精确)
-    if mem_len is None:
-        mem_len = 0 if n_total <= 2500 else 2500
+    # 分岔图默认禁用短记忆: Caputo 权重按 t^{-α} 幂律衰减, 截断尾差
+    # O(L^{-α}) 在 α<1 时会造出低 α 伪水平线与 1e27 量级野点(定性失真)。
+    # 仅调用方显式传 mem_len>0 时启用, 供性能/回归对照用。
     mem_len = int(mem_len) if (mem_len and mem_len > 0) else 0
     LAST_INFO.clear()
     LAST_INFO.update(alpha="α 扫描", orders=list(values), dt=h,
@@ -722,6 +724,8 @@ def param_bifurcation(system, scan_param, p_start, p_end, n_steps,
              作下一参数初值, 仅用第一组初值)
     method : 'poincare'(默认) | 'max'(局部极大值法); poincare 无穿越点自动回退 max
     ic_multi: 多初值组, 每组各扫一遍全区间并分组返回(同 engine.bifurcation)
+    mem_len : 短记忆长度, 默认 0(全历史); 分岔图不自动启用短记忆, 详见
+              alpha_bifurcation 的说明。
     """
     dim = system.dim
     pv = dim - 1 if plane_var is None else engine._var_index(system, plane_var)
@@ -764,8 +768,7 @@ def param_bifurcation(system, scan_param, p_start, p_end, n_steps,
         n_total = max_steps
         clamped = True
     n_trans = max(int(round(float(t_trans) / h)), 0)
-    if mem_len is None:
-        mem_len = 0 if n_total <= 2500 else 2500
+    # 同 alpha_bifurcation: 分岔默认全历史, 不自动启用短记忆(尾差会失真)。
     mem_len = int(mem_len) if (mem_len and mem_len > 0) else 0
     LAST_INFO.clear()
     LAST_INFO.update(alpha=float(getattr(system, "alpha", 1.0)),
