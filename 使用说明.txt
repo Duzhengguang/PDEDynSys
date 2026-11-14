@@ -16,7 +16,7 @@ DynAnaSys（动力学分析系统，Dynamic Analysis System）是由陇南师范
 
 此外，每条产品线另有一个重构面板版（仓库名带 -panel 后缀，如 ODEDynSys-panel），其功能与对应官方版完全一致，仅界面组织方式不同，二者各自独立演进。
 
-PDEDynSys —— 偏微分方程动力系统（DynAnaSys 系列）  v4.40.12
+PDEDynSys —— 偏微分方程动力系统（DynAnaSys 系列）  v4.40.13
 ================================================================
 
 人工智能辅助：WorkBuddy
@@ -110,7 +110,8 @@ PDEDynSys —— 偏微分方程动力系统（DynAnaSys 系列）  v4.40.12
   · 分岔图的「扫描参数」选 α, 就是把阶数本身当分岔参数。
   · **Lyapunov 指数谱: 整数阶与分数阶 (α<1) 均可计算。** 整数阶走 Benettin
     + 连续 QR 的 RK4 内核; 分数阶走 Caputo PECE + 变分方程 D^αΦ = JΦ
-    + 分段重启 QR, 统一入口按 is_fractional 自动分流, 可扫描阶数 α 或系统参数。
+    + 全历史 Benettin QR 重标度 (约每 0.5 时间单位一次, 不清空 Caputo 历史),
+      统一入口按 is_fractional 自动分流, 可扫描阶数 α 或系统参数。
     注意分数阶 LE 是有限时间量 (收缩方向按 t^(−α) 代数衰减), Liouville 强自检
     Σλᵢ = ⟨∇·F⟩ 不适用; Poincaré 截面对任意 α 均可用。
 

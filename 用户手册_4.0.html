@@ -46,7 +46,7 @@
 </head>
 <body>
 <div class="page">
-<div class="meta">DynAnaSys 系列 · 生成于 v4.40.12（源文件 用户手册.md）</div>
+<div class="meta">DynAnaSys 系列 · 生成于 v4.40.13（源文件 用户手册.md）</div>
 <!-- DynAnaSys 系列概述（自动插入） -->
 
 <h2>DynAnaSys 系列概述</h2>
@@ -62,7 +62,7 @@
 <p>此外，每条产品线另有一个重构面板版（仓库名带 <code>-panel</code> 后缀，如 <code>ODEDynSys-panel</code>），其功能与对应官方版完全一致，仅界面组织方式不同，二者各自独立演进。</p>
 <h1>PDEDynSys 4.0 用户手册</h1>
 <blockquote>
-<p><strong>版本</strong> v4.40.12 ｜ <strong>定位</strong> 时滞（DDE）+ 偏微分（PDE）扩展版 —— 功能最全 ｜ <strong>日期</strong> 2026-11-09</p>
+<p><strong>版本</strong> v4.40.13 ｜ <strong>定位</strong> 时滞（DDE）+ 偏微分（PDE）扩展版 —— 功能最全 ｜ <strong>日期</strong> 2026-11-09</p>
 <p>本版是 <strong>3.0 分数阶+随机</strong> 的超集，四类系统<strong>全集</strong>：
 整数阶 ODE + Caputo 分数阶 FDE + 随机 SDE + <strong>时滞 DDE</strong> + <strong>偏微分 PDE-lite</strong>。
 新增 DDE 特征根与时滞分岔、PDE 线法离散与平衡点延拓。
@@ -301,7 +301,7 @@ atan asin acos atan2 floor ceil heaviside max min
 <li><strong>时序图显示</strong>：「只画时间区间」形如 <code>50, 200</code>，只画这一段用来切掉瞬态，留空则画全程；「上下留白」按振幅倍数扩 y 轴范围，<code>0</code> = 现行自适应、负数 = 裁切放大细节。</li>
 <li><strong>三维投影 / 投影图坐标轴</strong>：「三维投影（留空=全部）」填 <code>x,y,z</code> 只出一张、填 <code>x,y,z; x,y,w</code> 出两张（分号分隔），4 维及以上可任选组合；「投影图坐标轴」默认各自自适应，也可固定为统一范围便于并列比较。</li>
 <li><strong>分岔图</strong>：「扫描参数 / 区间 / 步数」中步数 = 区间被分成的段数（实际点数 = 步数+1），越大边界越锐、越慢；「显示范围」形如 <code>2,3</code> 只裁坐标轴不动计算，想放大窗口不必重跑；「多初值」模式下每行初值各扫一遍全区间再叠加成一张图，用于揭示多稳区与迟滞。</li>
-<li><strong>Lyapunov 指数谱</strong>：耗时 ≈ 步数 ×（采样时长 / dt），整套分析里最慢的一项；先用小步数（如 60）试跑确认形态，再加密到 300–600 步出终稿。<strong>时滞系统注意</strong>：DDE 的 LE 需通过<strong>延拓系统</strong>（把历史状态并入状态向量）一并纳入正交化计算，而非对原积分器直接套用 Benettin；分数阶系统 LE 现已支持 α &lt; 1（Caputo PECE + 分段重启 QR，见 §4.3），并默认启用 Numba 整循环加速。</li>
+<li><strong>Lyapunov 指数谱</strong>：耗时 ≈ 步数 ×（采样时长 / dt），整套分析里最慢的一项；先用小步数（如 60）试跑确认形态，再加密到 300–600 步出终稿。<strong>时滞系统注意</strong>：DDE 的 LE 需通过<strong>延拓系统</strong>（把历史状态并入状态向量）一并纳入正交化计算，而非对原积分器直接套用 Benettin；分数阶系统 LE 现已支持 α &lt; 1（Caputo PECE + 全历史 Benettin QR 重标度，见 §4.3），并默认启用 Numba 整循环加速。</li>
 </ul>
 <h3>4.2 庞加莱截面（重点）</h3>
 <p><strong>原理</strong>：周期 n 轨恰好与截面交于 n 个不同的点。因此交点聚类的簇数就是周期数。</p>
@@ -362,7 +362,7 @@ atan asin acos atan2 floor ceil heaviside max min
 <h4>Kaplan-Yorke 维数</h4>
 <p>用当前参数与初值的单点谱算 D_KY（LE 谱累积和线性插值）：<strong>非整数即分形吸引子</strong>。3 维混沌系统典型值 2.0–2.1，超混沌系统可大于 3。</p>
 <blockquote>
-<p><strong>分数阶 / 随机注意</strong>：分数阶（α&lt;1）现在也能算 LE 谱——选中「分数阶」建模后，统一入口自动切换为 Caputo PECE + 变分方程 <code>D<sup>α</sup>Φ = J(x)Φ</code> + 分段重启 QR（见 §4.3）。注意分数阶 LE 是<strong>有限时间</strong>指数，收缩方向渐近 LE → 0，<strong>散度自检 ΣL = −div 不严格成立</strong>，与整数阶不同。整数阶那套「ΣL=⟨∇·F⟩」强自检仅对整数阶有效；分数阶快速判稳仍可用「计算 → 分数阶稳定性」（Matignon 判据与临界阶数 α*）。随机系统的 λ₁ 需多条噪声实现平均。</p>
+<p><strong>分数阶 / 随机注意</strong>：分数阶（α&lt;1）现在也能算 LE 谱——选中「分数阶」建模后，统一入口自动切换为 Caputo PECE + 变分方程 <code>D<sup>α</sup>Φ = J(x)Φ</code> + 全历史 Benettin QR 重标度（见 §4.3）。注意分数阶 LE 是<strong>有限时间</strong>指数，收缩方向渐近 LE → 0，<strong>Liouville 强自检 ΣL = ⟨∇·F⟩ 不适用</strong>，与整数阶不同。整数阶那套「ΣL=⟨∇·F⟩」强自检仅对整数阶有效；分数阶快速判稳仍可用「计算 → 分数阶稳定性」（Matignon 判据与临界阶数 α*）。随机系统的 λ₁ 需多条噪声实现平均。</p>
 </blockquote>
 <h3>4.4 周期性分析</h3>
 <p>三个引擎，分工明确：</p>
@@ -1410,7 +1410,7 @@ ODE / BVP / DDE / SDE / PDE 求解、符号计算、拉普拉斯变换、复 ODE
 <h3>Q11 Lyapunov 指数算出来不收敛 / ΣL 对不上散度</h3>
 <p>三条常规排查：① 加长积分时长（先看「收敛检验（随 T）」曲线是否走平）；② 减小步长；③ 确认瞬态已去掉。然后用「自动校验 Liouville（ΣL = ⟨∇·F⟩）」核对——对不上说明数值还不够。</p>
 <h3>Q12 分数阶版的 Lyapunov 指数为什么算不了</h3>
-<p>分数阶（α &lt; 1）LE 谱现已支持：统一入口自动切换为 Caputo PECE + Benettin 变分方程 + 分段重启 QR，并默认启用 Numba 整循环加速；判读临界点可设 <code>DYNANASYS_LE_ENGINE=numpy</code> 强制逐点等价路径复核。分数阶 LE 是有限时间指数，ΣL = −div 不严格成立。快速判稳仍可用「计算 → 分数阶稳定性」（Matignon 判据与临界阶数 α*）。</p>
+<p>分数阶（α &lt; 1）LE 谱现已支持：统一入口自动切换为 Caputo PECE + Benettin 变分方程 + 全历史 Benettin QR 重标度，并默认启用 Numba 整循环加速；判读临界点可设 <code>DYNANASYS_LE_ENGINE=numpy</code> 强制逐点等价路径复核。分数阶 LE 是有限时间指数，Liouville 强自检不适用。快速判稳仍可用「计算 → 分数阶稳定性」（Matignon 判据与临界阶数 α*）。</p>
 <h3>Q13 随机系统的 λ₁ 每次都不一样</h3>
 <p>正常现象——单条噪声实现的 λ₁ 会抖动。报告数值时请加长采样时长并做多次实现的平均；要完全复现请固定「特殊设置」里的随机种子。</p>
 <h3>Q14 时滞 / 偏微模块在哪</h3>
