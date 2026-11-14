@@ -1039,6 +1039,13 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                               f"∈ [{cfg.le_start:g}, {cfg.le_end:g}] × "
                               f"{cfg.le_steps} 步, T_win={cfg.le_t_win:g}, "
                               f"dt={cfg.le_dt:g}")
+                _eng = getattr(fengine, "LAST_LE_INFO", {}) or {}
+                report.append("[Lyapunov 谱] 计算引擎: %s%s" % (
+                    _eng.get("engine", "?"),
+                    (" (%s)" % _eng["reason"]) if _eng.get("reason") else ""))
+                if _eng.get("engine") == "numba":
+                    report.append("    Numba 整循环加速; 临界点精确复核请设 "
+                                  "DYNANASYS_LE_ENGINE=numpy")
                 if pvals is None:
                     report.append("    单点谱: " + ", ".join(
                         f"L{k+1}={le[0, k]:+.4f}" for k in range(le.shape[1])))

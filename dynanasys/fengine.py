@@ -27,6 +27,7 @@ PECE 每步要用到全部历史, 单条轨道代价 O(n²·dim)。因此:
 """
 from __future__ import annotations
 
+import os
 import numpy as np
 
 from . import engine                      # 整数阶引擎(α=1 时复用)
@@ -268,6 +269,136 @@ def pece_batch_final(rhs, y0, orders, h, n_steps, window_len=0,
 # 最近一次分数阶积分的实际参数(步长/步数/是否被上限截断), 供运行报告显示
 LAST_INFO = {}
 
+# 分数阶 LE 计算引擎: auto(默认, numba 可用则走整循环加速) / numpy(强制
+# bitwise 等价的 NumPy 路径)。临界点精确复核时设环境变量
+# DYNANASYS_LE_ENGINE=numpy 后重启程序, 或在脚本里改 fengine.LYAP_ENGINE。
+LYAP_ENGINE = os.environ.get("DYNANASYS_LE_ENGINE", "auto").strip().lower()
+
+# 最近一次 LE 谱实际使用的引擎(numba / numpy)与回退原因, 供运行报告读取
+LAST_LE_INFO = {}
+
+
+def _make_lyap_rhs(system, Pmat, N):
+    """LE 谱专用右端/雅可比快速通道, 数值与 parser 公开方法逐点相同。
+
+    parser.ODESystem.f / jacobian 对每个分量都调一次 np.broadcast_to
+    (f 为 dim 次、jacobian 为 dim*dim 次), 实测每步固定约 120 us 的
+    Python 开销, 在 7 万步的 LE 谱里占比可观。这里直接调用已 lambdify
+    好的 _f / _J, 预分配输出后按列赋值(numpy 自动广播), 省掉 broadcast_to。
+
+    Pmat=None 用系统默认参数; 否则按 (N, n_par) 逐列注入, 与
+    parser.ODESystem.f 的 P 处理一致。系统无 _f/_J 时回退公开方法。
+    """
+    dim = system.dim
+    f_raw, J_raw = getattr(system, "_f", None), getattr(system, "_J", None)
+    if f_raw is None or J_raw is None:
+        return (lambda t, Y, P: np.asarray(system.f(t, Y, P), dtype=float),
+                lambda t, Y, P: np.asarray(system.jacobian(t, Y, P), dtype=float))
+
+    if Pmat is None:
+        pcols = [system.params[p] for p in system.param_names]
+    else:
+        Pv = np.atleast_2d(np.asarray(Pmat, dtype=float))
+        if Pv.shape[0] == 1 and N > 1:
+            Pv = np.broadcast_to(Pv, (N, Pv.shape[1]))
+        pcols = [Pv[:, k] for k in range(Pv.shape[1])]
+
+    def _ff(t, Y, P):
+        raw = f_raw(*([t] + [Y[:, k] for k in range(dim)] + pcols))
+        out = np.empty((N, dim), dtype=float)
+        for i in range(dim):
+            out[:, i] = raw[i]
+        return out
+
+    def _fJ(t, Y, P):
+        raw = J_raw(*([t] + [Y[:, k] for k in range(dim)] + pcols))
+        out = np.empty((N, dim, dim), dtype=float)
+        for i in range(dim):
+            for j in range(dim):
+                out[:, i, j] = raw[i][j]
+        return out
+
+    return _ff, _fJ
+
+
+def _lyap_numba(system, alphas, Pmat, ic0, t_trans, t_win, h, token=None):
+    """分数阶 LE 谱的 Numba 整循环加速路径; 不可用返回 None 由调用方回退。
+
+    与 _lyap_batch_frac 数学同构(全记忆 PECE + 分段重启 QR), 但把 n_total
+    步的 Python 循环、每步 (N, n) 权重临时数组与 4 次右端调用编译进一个
+    njit 核, 并用 prange 按扫描点多核并行。按 16 行分块调用以便块间响应
+    取消与刷新进度; 首次调用需 JIT 编译数秒, 之后按系统表达式缓存。
+
+    返回 (N, dim) 的降序 LE 谱; 任何失败均返回 None, 由 lyapunov_spectrum
+    自动回退到 bitwise 等价的 NumPy 路径(_lyap_batch_frac)。
+    """
+    global LAST_LE_INFO
+    if LYAP_ENGINE == "numpy":
+        LAST_LE_INFO = {"engine": "numpy",
+                       "reason": "已强制 DYNANASYS_LE_ENGINE=numpy"}
+        return None
+    try:
+        from . import _accel
+        if not _accel._have_numba():
+            LAST_LE_INFO = {"engine": "numpy", "reason": "numba 不可用"}
+            return None
+        kern = _accel.make_lyap_frac_kernel(system)
+        if kern is None:
+            LAST_LE_INFO = {"engine": "numpy", "reason": "整循环核编译失败"}
+            return None
+    except Exception as exc:
+        LAST_LE_INFO = {"engine": "numpy", "reason": "numba 探测异常: %r" % (exc,)}
+        return None
+
+    N, dim = len(alphas), system.dim
+    n_trans = int(round(float(t_trans) / h))
+    n_win = int(round(float(t_win) / h))
+    n_total = n_trans + n_win
+    Lw = n_total + 3
+    A2, B2 = F.pece_weight_tables(np.asarray(alphas, float), Lw - 1, h)
+    C = np.ascontiguousarray(A2[:, :Lw - 1] + B2[:, 1:Lw])
+    tail = np.ascontiguousarray(B2[:, 1])
+    A2 = np.ascontiguousarray(A2)
+    seg_len = max(2, int(min(n_total, max(48, int(0.5 / h)))))
+
+    S0 = np.ascontiguousarray(np.tile(np.asarray(ic0, float), (N, 1)))
+    if Pmat is None:
+        P = np.tile(np.asarray(system.param_vector(), float), (N, 1))
+    else:
+        P = np.atleast_2d(np.asarray(Pmat, dtype=float))
+        if P.shape[0] == 1 and N > 1:
+            P = np.broadcast_to(P, (N, P.shape[1]))
+    if P.shape[1] == 0:                 # 无参数系统: 占位列, 核源码不引用 Pn
+        P = np.zeros((N, 1), dtype=float)
+    P = np.ascontiguousarray(P, dtype=float)
+
+    sums_all = np.empty((N, dim), dtype=float)
+    wt_all = np.empty(N, dtype=float)
+    chunk = 16
+    for i0 in range(0, N, chunk):
+        if token is not None:
+            token.check()
+            token.report(i0 / max(N, 1), "分数阶 LE 谱(Numba 整循环)")
+        sl = slice(i0, min(i0 + chunk, N))
+        try:
+            su, wt = kern.traj(S0[sl], P[sl], A2[sl], C[sl], tail[sl],
+                               float(h), n_trans, n_win, seg_len)
+        except Exception as exc:
+            LAST_LE_INFO = {"engine": "numpy", "reason": "核运行异常: %r" % (exc,)}
+            return None
+        sums_all[sl] = su
+        wt_all[sl] = wt
+    if token is not None:
+        token.report(1.0, "分数阶 LE 谱(Numba 整循环)")
+    if not (np.all(np.isfinite(sums_all)) and np.all(np.isfinite(wt_all))):
+        LAST_LE_INFO = {"engine": "numpy", "reason": "核结果非有限"}
+        return None
+    le = sums_all / np.where(wt_all <= 0, 1.0, wt_all)[:, None]
+    le.sort(axis=1)
+    LAST_LE_INFO = {"engine": "numba", "chunks": (N + chunk - 1) // chunk}
+    return le[:, ::-1]
+
+
 def lyapunov_spectrum(system, scan_param=None, p_start=None, p_end=None,
                       n_steps=0, ic=(0.95, 0.95, 0.0), t_trans=80.0,
                       t_win=300.0, dt=0.005, param_values=None, token=None,
@@ -337,8 +468,10 @@ def lyapunov_spectrum(system, scan_param=None, p_start=None, p_end=None,
         else:
             mem_len = 0
 
-    le = _lyap_batch_frac(system, alphas, Pmat, ic0, t_trans, t_win, h,
-                          token, mem_len)
+    le = _lyap_numba(system, alphas, Pmat, ic0, t_trans, t_win, h, token)
+    if le is None:
+        le = _lyap_batch_frac(system, alphas, Pmat, ic0, t_trans, t_win, h,
+                              token, mem_len)
     # α=1 行退化回填(精确整数阶), 保证 α 扫描端点与整数阶结果一致
     for i in range(N):
         if alphas[i] >= 1.0 - 1e-9:
@@ -429,6 +562,12 @@ def _lyap_batch_frac(system, alphas, Pmat, ic0, t_trans, t_win, h,
     A2, B2 = F.pece_weight_tables(a, Lw - 1, h)         # (N, Lw)
     tail = B2[:, 1][:, None]                            # (N, 1) 末项 b(1)
 
+    # 组合权重 C[k] = A[k] + B[k+1]: 第 n 步卷积权重即 C[n+1], C[n], ..., C[1]
+    # (首项需修正为 A[n+1])。预计算一次, 每步只 1 次 O(N*n) 拷贝, 替代原来
+    # concatenate(zeros, B[::-1]) + A[::-1] 的 3 次 O(N*n) 分配。
+    C = A2[:, :Lw - 1] + B2[:, 1:Lw]                    # (N, Lw-1)
+    ff, fj = _make_lyap_rhs(system, Pmat, N)
+
     # 分段长度: 段内时间 <= ~0.5, 且 >=48 步, 保证混沌放大下数值稳定
     seg_len = int(min(n_total, max(48, int(0.5 / h))))
     seg_len = max(2, seg_len)
@@ -436,13 +575,13 @@ def _lyap_batch_frac(system, alphas, Pmat, ic0, t_trans, t_win, h,
     # ---- 状态 x: 全记忆 ----
     x0 = np.tile(np.asarray(ic0, float), (N, 1))         # (N, dim)
     Xh = np.empty((N, n_total + 2, dim), dtype=float)
-    Xh[:, 0, :] = np.asarray(system.f(0.0, x0, Pmat), dtype=float)
+    Xh[:, 0, :] = ff(0.0, x0, Pmat)
 
     # ---- 切空间 Φ: 分段记忆 ----
     Phih = np.empty((N, seg_len + 2, dim * dim), dtype=float)
     Phi0 = np.tile(np.eye(dim).reshape(-1), (N, 1))      # (N, dim*dim) 初值 I
     Qstart = Phi0.copy()
-    J0 = np.asarray(system.jacobian(0.0, x0, Pmat), dtype=float)   # (N, dim, dim)
+    J0 = fj(0.0, x0, Pmat)                                  # (N, dim, dim)
     Phih[:, 0, :] = np.einsum("nij,njk->nik", J0,
                               Phi0.reshape(N, dim, dim)).reshape(N, dim * dim)
 
@@ -456,31 +595,30 @@ def _lyap_batch_frac(system, alphas, Pmat, ic0, t_trans, t_win, h,
         m = ns - seg_start
 
         # ---- 状态 x 全记忆 PECE ----
-        Wa = A2[:, 1:ns + 2][:, ::-1]                    # (N, ns+1)
-        Wb = np.concatenate((np.zeros((N, 1)),
-                             B2[:, 2:ns + 2][:, ::-1]), axis=1)
-        W = Wa + Wb
+        # 组合权重反序 (C[nsp1], ..., C[1])。必须强制拷贝: 长度 1 的负步长
+        # 切片会被 numpy 判为 contiguous, ascontiguousarray 直接返回视图,
+        # 下面修正首项时会写回污染 C 表, 后续所有步权重都错。
+        W = np.array(C[:, nsp1:0:-1], order="C", copy=True)
+        W[:, 0] = A2[:, nsp1]                            # W[0] 无 b 项
         Sx = np.matmul(W[:, None, :], Xh[:, :nsp1, :])[:, 0, :]
         fnx = Xh[:, ns, :]
         yp_x = x0 + Sx + tail * fnx
-        fn1p_x = np.asarray(system.f((nsp1) * h, yp_x, Pmat), dtype=float)
+        fn1p_x = ff((nsp1) * h, yp_x, Pmat)
         xnew = x0 + Sx + tail * fn1p_x
         xnew = np.where(np.isfinite(xnew), xnew, x0)
-        Xh[:, nsp1, :] = np.asarray(system.f(nsp1 * h, xnew, Pmat), dtype=float)
+        Xh[:, nsp1, :] = ff(nsp1 * h, xnew, Pmat)
 
         # ---- 切空间 Φ 分段 PECE (局部距离权重) ----
-        Wa_l = A2[:, 1:m + 2][:, ::-1]
-        Wb_l = np.concatenate((np.zeros((N, 1)),
-                               B2[:, 2:m + 2][:, ::-1]), axis=1)
-        W_l = Wa_l + Wb_l
+        W_l = np.array(C[:, m + 1:0:-1], order="C", copy=True)
+        W_l[:, 0] = A2[:, m + 1]
         Sphi = np.matmul(W_l[:, None, :], Phih[:, :m + 1, :])[:, 0, :]
         fnphi = Phih[:, m, :]
         yp_phi = Qstart + Sphi + tail * fnphi
-        Jyp = np.asarray(system.jacobian((nsp1) * h, yp_phi, Pmat), dtype=float)
+        Jyp = fj((nsp1) * h, yp_phi, Pmat)
         fn1p_phi = np.einsum("nij,njk->nik", Jyp,
                              yp_phi.reshape(N, dim, dim)).reshape(N, dim * dim)
         Phinew = Qstart + Sphi + tail * fn1p_phi
-        Jxn = np.asarray(system.jacobian(nsp1 * h, xnew, Pmat), dtype=float)
+        Jxn = fj(nsp1 * h, xnew, Pmat)
         Phih[:, m + 1, :] = np.einsum("nij,njk->nik", Jxn,
                                       Phinew.reshape(N, dim, dim)).reshape(N, dim * dim)
 

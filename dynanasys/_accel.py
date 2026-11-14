@@ -384,3 +384,213 @@ def make_lyap_kernel(system):
 
     _LYAP_CACHE[key] = kernel
     return kernel
+
+
+# ======================================================================
+# 分数阶 Lyapunov 谱整循环核
+# ----------------------------------------------------------------------
+# 与 fengine._lyap_batch_frac 数学同构: 状态 x 全记忆 Caputo PECE、
+# 切空间 Phi 分段重启 Benettin QR。区别是把 n_total 步的 Python 循环、
+# 每步 (N, n) 权重临时数组与 4 次右端调用编译进一个 njit 核, 并用
+# prange 按扫描点多核并行。权重只传 (N, n) 的 A2/C 表, 核内直接索引,
+# 不构造每步 W 数组 —— 这是消除 O(N*n^2) 内存流量的关键。
+#
+# 严格复刻 fengine 的两处既有口径:
+#   * jacobian 收 (N, dim*dim) 的 yp_phi 时只取展平后的前 dim 个分量;
+#   * 段边界 QR 取 |diag(R)| 累加, 段首基线重置为 Q 并清空该段历史。
+# ======================================================================
+_LYAP_FRAC_KERNEL = """\
+@njit(fastmath=True)
+def _mmul_frac(A, B, C):
+    d = A.shape[0]
+    for i in range(d):
+        for j in range(d):
+            acc = 0.0
+            for k in range(d):
+                acc += A[i, k] * B[k, j]
+            C[i, j] = acc
+
+
+@njit(parallel=True, fastmath=False)
+def _lyap_frac_traj(S0, P, A2, C, tail, dt, n_trans, n_win, seg_len):
+    N = S0.shape[0]
+    dim = S0.shape[1]
+    n_total = n_trans + n_win
+    dd = dim * dim
+    sums = np.zeros((N, dim))
+    wtime = np.zeros(N)
+    for n in prange(N):
+        x0 = np.empty(dim)
+        for i in range(dim):
+            x0[i] = S0[n, i]
+        Pn = P[n]
+        Xh = np.zeros((n_total + 2, dim))
+        Phih = np.zeros((seg_len + 2, dd))
+        Qstart = np.empty(dd)
+        for c in range(dd):
+            Qstart[c] = 1.0 if (c // dim == c % dim) else 0.0
+        Sx = np.zeros(dim)
+        Sphi = np.zeros(dd)
+        s = np.empty(dim)
+        fn = np.empty(dim)
+        yp = np.empty(dim)
+        fyp = np.empty(dim)
+        xnew = np.empty(dim)
+        ypp = np.empty(dd)
+        fpp = np.empty(dd)
+        Phinew = np.empty(dd)
+        Jm = np.empty((dim, dim))
+        JV = np.empty((dim, dim))
+        Phi = np.empty((dim, dim))
+        # f_0 = f(x0);  JPhi 初值 = J(x0) @ I = J(x0)
+        for i in range(dim):
+            s[i] = x0[i]
+        _f_vec(s, Pn, fn)
+        for i in range(dim):
+            Xh[0, i] = fn[i]
+        _j_vec(s, Pn, Jm)
+        for i in range(dim):
+            for j in range(dim):
+                Phih[0, i * dim + j] = Jm[i, j]
+        seg_start = 0
+        for ns in range(n_total):
+            nsp1 = ns + 1
+            m = ns - seg_start
+            tl = tail[n]
+            # ---- 状态 x: 全记忆 PECE 卷积 ----
+            for d in range(dim):
+                Sx[d] = 0.0
+            for j in range(nsp1):
+                if j == 0:
+                    w = A2[n, nsp1]
+                else:
+                    w = C[n, nsp1 - j]
+                for d in range(dim):
+                    Sx[d] += w * Xh[j, d]
+            for d in range(dim):
+                yp[d] = x0[d] + Sx[d] + tl * Xh[ns, d]
+            _f_vec(yp, Pn, fyp)
+            for d in range(dim):
+                v = x0[d] + Sx[d] + tl * fyp[d]
+                xnew[d] = v if math.isfinite(v) else x0[d]
+            _f_vec(xnew, Pn, fn)
+            for d in range(dim):
+                Xh[nsp1, d] = fn[d]
+            # ---- 切空间 Phi: 分段 PECE ----
+            for c in range(dd):
+                Sphi[c] = 0.0
+            for j in range(m + 1):
+                if j == 0:
+                    w = A2[n, m + 1]
+                else:
+                    w = C[n, m + 1 - j]
+                for c in range(dd):
+                    Sphi[c] += w * Phih[j, c]
+            for c in range(dd):
+                ypp[c] = Qstart[c] + Sphi[c] + tl * Phih[m, c]
+            # 严格复刻: jacobian 只取 yp_phi 展平后的前 dim 个分量
+            for i in range(dim):
+                yp[i] = ypp[i]
+            _j_vec(yp, Pn, Jm)
+            for i in range(dim):
+                for j in range(dim):
+                    Phi[i, j] = ypp[i * dim + j]
+            _mmul_frac(Jm, Phi, JV)
+            for i in range(dim):
+                for j in range(dim):
+                    fpp[i * dim + j] = JV[i, j]
+            for c in range(dd):
+                Phinew[c] = Qstart[c] + Sphi[c] + tl * fpp[c]
+            for i in range(dim):
+                yp[i] = xnew[i]
+            _j_vec(yp, Pn, Jm)
+            for i in range(dim):
+                for j in range(dim):
+                    Phi[i, j] = Phinew[i * dim + j]
+            _mmul_frac(Jm, Phi, JV)
+            for i in range(dim):
+                for j in range(dim):
+                    Phih[m + 1, i * dim + j] = JV[i, j]
+            # ---- 段边界: QR 度量 + 重启 ----
+            mx = 0.0
+            for c in range(dd):
+                av = abs(Phinew[c])
+                if av > mx:
+                    mx = av
+            if (m + 1 >= seg_len) or (nsp1 == n_total) or (mx > 1.0e150):
+                for i in range(dim):
+                    for j in range(dim):
+                        Phi[i, j] = Phinew[i * dim + j]
+                Q, R = np.linalg.qr(Phi)
+                dvec = np.empty(dim)
+                for j in range(dim):
+                    v = abs(R[j, j])
+                    dvec[j] = v if v > 1.0e-300 else 1.0e-300
+                seg_full = (nsp1 - seg_start) * dt
+                den = nsp1 - seg_start
+                if den < 1:
+                    den = 1
+                wf = (nsp1 - max(seg_start, n_trans)) / den
+                if wf < 0.0:
+                    wf = 0.0
+                if wf > 1.0:
+                    wf = 1.0
+                if nsp1 > n_trans:
+                    for j in range(dim):
+                        sums[n, j] += wf * log(dvec[j])
+                    wtime[n] += wf * seg_full
+                for i in range(dim):
+                    for j in range(dim):
+                        Qstart[i * dim + j] = Q[i, j]
+                        Phi[i, j] = Q[i, j]
+                for j in range(seg_len + 2):
+                    for c in range(dd):
+                        Phih[j, c] = 0.0
+                _mmul_frac(Jm, Phi, JV)
+                for i in range(dim):
+                    for j in range(dim):
+                        Phih[0, i * dim + j] = JV[i, j]
+                seg_start = nsp1
+    return sums, wtime
+"""
+
+
+_LYAP_FRAC_CACHE = {}
+
+
+class _LyapFracKernel:
+    """编译后的分数阶 Lyapunov 整循环核"""
+
+    __slots__ = ("traj",)
+
+    def __init__(self, traj):
+        # (S0[N,dim], P[N,npar], A2[N,Lw], C[N,Lw-1], tail[N], dt,
+        #  n_trans, n_win, seg_len) -> (sums[N,dim], wtime[N])
+        self.traj = traj
+
+
+def make_lyap_frac_kernel(system):
+    """为给定系统编译分数阶 LE 整循环核; 不可用/失败返回 None(引擎回退 NumPy 路径)"""
+    if not _have_numba():
+        return None
+    key = (tuple(str(e) for e in system.exprs), tuple(system.param_names))
+    if key in _LYAP_FRAC_CACHE:
+        return _LYAP_FRAC_CACHE[key]
+
+    kernel = None
+    try:
+        dim = system.dim
+        npar = len(system.param_names)
+        njit, prange = _numba_symbols()
+        src = (_HEADER
+               + _make_f_vec_source(system, dim, npar) + "\n"
+               + _make_j_vec_source(system, dim, npar) + "\n"
+               + _LYAP_FRAC_KERNEL)
+        ns = {"njit": njit, "prange": prange, "np": np, "math": __import__("math")}
+        exec(src, ns)
+        kernel = _LyapFracKernel(traj=ns["_lyap_frac_traj"])
+    except Exception:
+        kernel = None
+
+    _LYAP_FRAC_CACHE[key] = kernel
+    return kernel
