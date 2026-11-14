@@ -190,8 +190,19 @@ def pece_weight_table(alpha, w_max, h=1.0):
     w = np.arange(1, w_max + 1, dtype=float)      # w ≥ 1, 避开 (−1)^α 的 NaN
     ha = 1.0 if float(h) == 1.0 else float(h) ** a_
     ga = float(sp.gamma(a_))
-    A = (np.power(w, a_) - np.power(w - 1.0, a_)) / a_
-    B = w * A - (np.power(w, a_ + 1.0) - np.power(w - 1.0, a_ + 1.0)) / (a_ + 1.0)
+    # m=1 段的 (m-1)^alpha = 0^alpha 用解析极限: A(1)=1/alpha,
+    # B(1)=A(1)-1/(alpha+1)=1/[alpha(alpha+1)]。
+    # 显式置 0 而非依赖 IEEE 的 0**alpha=0: 底数一旦因浮点误差成 -1e-16,
+    # np.power 会返回 nan 并让整张权重表失效(Mathcad 则走复数分支)。
+    wm1 = w - 1.0
+    p_a = np.power(w, a_)
+    q_a = np.zeros_like(w)
+    q_a[1:] = np.power(wm1[1:], a_)
+    p_b = np.power(w, a_ + 1.0)
+    q_b = np.zeros_like(w)
+    q_b[1:] = np.power(wm1[1:], a_ + 1.0)
+    A = (p_a - q_a) / a_
+    B = w * A - (p_b - q_b) / (a_ + 1.0)
     a_tab = np.empty(w_max + 1, dtype=float)
     b_tab = np.empty(w_max + 1, dtype=float)
     a_tab[0] = 0.0
@@ -213,12 +224,15 @@ def pece_weight_tables(alphas, w_max, h=1.0):
     w = np.arange(1, w_max + 1, dtype=float)
     ha = 1.0 if float(h) == 1.0 else float(h) ** av[:, None]
     ga = np.array([float(sp.gamma(a)) for a in av])[:, None]
-    A = (np.power(w[None, :], av[:, None])
-         - np.power((w - 1.0)[None, :], av[:, None])) / av[:, None]
-    B = (w[None, :] * A
-         - (np.power(w[None, :], (av + 1.0)[:, None])
-            - np.power((w - 1.0)[None, :], (av + 1.0)[:, None]))
-         / (av + 1.0)[:, None])
+    wm1 = (w - 1.0)[None, :]
+    p_a = np.power(w[None, :], av[:, None])
+    q_a = np.zeros_like(p_a)
+    q_a[:, 1:] = np.power(wm1[:, 1:], av[:, None])
+    p_b = np.power(w[None, :], (av + 1.0)[:, None])
+    q_b = np.zeros_like(p_b)
+    q_b[:, 1:] = np.power(wm1[:, 1:], (av + 1.0)[:, None])
+    A = (p_a - q_a) / av[:, None]
+    B = (w[None, :] * A - (p_b - q_b) / (av + 1.0)[:, None])
     A_tab = np.zeros((av.size, w_max + 1), dtype=float)
     B_tab = np.zeros((av.size, w_max + 1), dtype=float)
     A_tab[:, 1:] = ha * (A - B) / ga

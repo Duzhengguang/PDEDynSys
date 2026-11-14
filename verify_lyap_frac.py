@@ -127,14 +127,29 @@ def main():
     check("参数扫描返回 (4,3)", le.shape == (4, 3), str(le.shape))
     check("参数扫描全部有限", bool(np.all(np.isfinite(le))), "")
 
-    # --- 5. 混沌分数阶 Lorenz (λ₁>0 但 <5, 排除 +436) ---
+    # --- 5. 分数阶 Lorenz: 混沌阈值 α≈0.99~0.995 ---
+    # v2.38.12 起全历史 Benettin 给出物理正确的 α=0.95 非混沌(λ₁<0);
+    # 旧「分段重启」靠伪增长让 α=0.95 出现正指数, 原断言已过时。
+    # 实测 α=0.95:-0.0169 / 0.99:-0.0281 / 0.995:+0.3060 / 1.0(RK4):+0.9083
     sys_f = make(0.95)
     le0 = _le1d(engine.lyapunov_spectrum(
         sys_f, None, None, None, 0, ic=(0.1, 0.1, 0.1),
         t_trans=20.0, t_win=40.0, dt=0.02))
-    check("混沌 Lorenz 单点谱 1D (dim=3)", le0.shape == (3,), str(le0.shape))
-    check("混沌 Lorenz λ₁>0 且 <5 (排除 +436)", 0 < le0[0] < 5, f"L1={le0[0]:.4f}")
-    check("混沌 Lorenz λ₃<0 (吸引)", le0[2] < 0, f"L3={le0[2]:.4f}")
+    check("分数阶 Lorenz 单点谱 1D (dim=3)", le0.shape == (3,), str(le0.shape))
+    check("分数阶 Lorenz α=0.95 非混沌(λ₁<0.05, 排除 +436)",
+          le0[0] < 0.05, f"L1={le0[0]:.4f}")
+    check("分数阶 Lorenz λ₃<0 (吸引)", le0[2] < 0, f"L3={le0[2]:.4f}")
+
+    p5, le5 = engine.lyapunov_spectrum(
+        make(0.95), "α", 0.95, 1.0, 10, ic=(0.1, 0.1, 0.1),
+        t_trans=20.0, t_win=40.0, dt=0.02)
+    l1_5 = np.asarray(le5)[:, 0]
+    idx = [i for i in range(len(p5) - 1) if l1_5[i] < 0 <= l1_5[i + 1]]
+    a_star = (p5[idx[-1]] + p5[idx[-1] + 1]) / 2 if idx else float("nan")
+    check("分数阶 Lorenz 混沌阈值 α*∈[0.98,1.0]",
+          0.98 <= a_star <= 1.0, f"α*≈{a_star:.4f}")
+    check("分数阶 Lorenz α=1 端点 λ₁>0.5",
+          l1_5[-1] > 0.5, f"L1={l1_5[-1]:.4f}")
 
     # --- 6. (可选) 用户示例 dses (α=0.95) ---
     dses = os.path.join(os.path.dirname(os.path.abspath(__file__)),

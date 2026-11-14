@@ -411,8 +411,42 @@ def _mmul_frac(A, B, C):
             C[i, j] = acc
 
 
+@njit(fastmath=True)
+def _inv_upper(R, M, dim):
+    # R 上三角, 解 R @ M = I (M 亦上三角), 按列回代。
+    # 手写而不用 np.linalg.inv: 避免每次 QR 的 LAPACK 调用与奇异时的 inf。
+    for i in range(dim):
+        for j in range(dim):
+            M[i, j] = 0.0
+    for j in range(dim):
+        for i in range(j, -1, -1):
+            acc = 1.0 if i == j else 0.0
+            for k in range(i + 1, j + 1):
+                acc -= R[i, k] * M[k, j]
+            r = R[i, i]
+            if abs(r) < 1.0e-150:
+                M[i, j] = 0.0
+            else:
+                M[i, j] = acc / r
+
+
+@njit(fastmath=True)
+def _right_mul_hist(Gh, M, T, upto, dim):
+    # Gh[0..upto, :, :] 整体右乘 M (历史同步重标度)。
+    for j in range(upto + 1):
+        for i in range(dim):
+            for c in range(dim):
+                acc = 0.0
+                for k in range(dim):
+                    acc += Gh[j, i, k] * M[k, c]
+                T[i, c] = acc
+        for i in range(dim):
+            for c in range(dim):
+                Gh[j, i, c] = T[i, c]
+
+
 @njit(parallel=True, fastmath=False)
-def _lyap_frac_traj(S0, P, A2, C, tail, dt, n_trans, n_win, seg_len):
+def _lyap_frac_traj(S0, P, A2, C, tail, dt, n_trans, n_win, qr_every):
     N = S0.shape[0]
     dim = S0.shape[1]
     n_total = n_trans + n_win
@@ -425,13 +459,10 @@ def _lyap_frac_traj(S0, P, A2, C, tail, dt, n_trans, n_win, seg_len):
             x0[i] = S0[n, i]
         Pn = P[n]
         Xh = np.zeros((n_total + 2, dim))
-        Phih = np.zeros((seg_len + 2, dd))
-        Qstart = np.empty(dd)
-        for c in range(dd):
-            Qstart[c] = 1.0 if (c // dim == c % dim) else 0.0
+        Gh = np.zeros((n_total + 2, dim, dim))
+        D0 = np.eye(dim)
         Sx = np.zeros(dim)
         Sphi = np.zeros(dd)
-        s = np.empty(dim)
         fn = np.empty(dim)
         yp = np.empty(dim)
         fyp = np.empty(dim)
@@ -442,24 +473,27 @@ def _lyap_frac_traj(S0, P, A2, C, tail, dt, n_trans, n_win, seg_len):
         Jm = np.empty((dim, dim))
         JV = np.empty((dim, dim))
         Phi = np.empty((dim, dim))
-        # f_0 = f(x0);  JPhi 初值 = J(x0) @ I = J(x0)
+        M = np.empty((dim, dim))
+        T = np.empty((dim, dim))
+        tl = tail[n]
+        # f_0 = f(x0);  g_0 = J(x0) @ I = J(x0)
         for i in range(dim):
-            s[i] = x0[i]
-        _f_vec(s, Pn, fn)
+            yp[i] = x0[i]
+        _f_vec(yp, Pn, fn)
         for i in range(dim):
             Xh[0, i] = fn[i]
-        _j_vec(s, Pn, Jm)
+        _j_vec(yp, Pn, Jm)
         for i in range(dim):
             for j in range(dim):
-                Phih[0, i * dim + j] = Jm[i, j]
-        seg_start = 0
+                Gh[0, i, j] = Jm[i, j]
+        last = 0
         for ns in range(n_total):
             nsp1 = ns + 1
-            m = ns - seg_start
-            tl = tail[n]
-            # ---- 状态 x: 全记忆 PECE 卷积 ----
+            # ---- 状态 x: 全历史 PECE 卷积 ----
             for d in range(dim):
                 Sx[d] = 0.0
+            for c in range(dd):
+                Sphi[c] = 0.0
             for j in range(nsp1):
                 if j == 0:
                     w = A2[n, nsp1]
@@ -467,6 +501,9 @@ def _lyap_frac_traj(S0, P, A2, C, tail, dt, n_trans, n_win, seg_len):
                     w = C[n, nsp1 - j]
                 for d in range(dim):
                     Sx[d] += w * Xh[j, d]
+                for i in range(dim):
+                    for c in range(dim):
+                        Sphi[i * dim + c] += w * Gh[j, i, c]
             for d in range(dim):
                 yp[d] = x0[d] + Sx[d] + tl * Xh[ns, d]
             _f_vec(yp, Pn, fyp)
@@ -476,22 +513,10 @@ def _lyap_frac_traj(S0, P, A2, C, tail, dt, n_trans, n_win, seg_len):
             _f_vec(xnew, Pn, fn)
             for d in range(dim):
                 Xh[nsp1, d] = fn[d]
-            # ---- 切空间 Phi: 分段 PECE ----
+            # ---- 切空间 Phi: 同一套全历史权重 ----
             for c in range(dd):
-                Sphi[c] = 0.0
-            for j in range(m + 1):
-                if j == 0:
-                    w = A2[n, m + 1]
-                else:
-                    w = C[n, m + 1 - j]
-                for c in range(dd):
-                    Sphi[c] += w * Phih[j, c]
-            for c in range(dd):
-                ypp[c] = Qstart[c] + Sphi[c] + tl * Phih[m, c]
-            # 严格复刻: jacobian 只取 yp_phi 展平后的前 dim 个分量
-            for i in range(dim):
-                yp[i] = ypp[i]
-            _j_vec(yp, Pn, Jm)
+                ypp[c] = D0[c // dim, c % dim] + Sphi[c] + tl * Gh[ns, c // dim, c % dim]
+            _j_vec(yp, Pn, Jm)                 # 状态预测值 yp_x 处求 J (修正点)
             for i in range(dim):
                 for j in range(dim):
                     Phi[i, j] = ypp[i * dim + j]
@@ -500,24 +525,22 @@ def _lyap_frac_traj(S0, P, A2, C, tail, dt, n_trans, n_win, seg_len):
                 for j in range(dim):
                     fpp[i * dim + j] = JV[i, j]
             for c in range(dd):
-                Phinew[c] = Qstart[c] + Sphi[c] + tl * fpp[c]
-            for i in range(dim):
-                yp[i] = xnew[i]
-            _j_vec(yp, Pn, Jm)
+                Phinew[c] = D0[c // dim, c % dim] + Sphi[c] + tl * fpp[c]
             for i in range(dim):
                 for j in range(dim):
                     Phi[i, j] = Phinew[i * dim + j]
+            _j_vec(xnew, Pn, Jm)
             _mmul_frac(Jm, Phi, JV)
             for i in range(dim):
                 for j in range(dim):
-                    Phih[m + 1, i * dim + j] = JV[i, j]
-            # ---- 段边界: QR 度量 + 重启 ----
+                    Gh[nsp1, i, j] = JV[i, j]
+            # ---- QR 度量 + 历史同步重标度 ----
             mx = 0.0
             for c in range(dd):
                 av = abs(Phinew[c])
                 if av > mx:
                     mx = av
-            if (m + 1 >= seg_len) or (nsp1 == n_total) or (mx > 1.0e150):
+            if (nsp1 % qr_every == 0) or (nsp1 == n_total) or (mx > 1.0e100):
                 for i in range(dim):
                     for j in range(dim):
                         Phi[i, j] = Phinew[i * dim + j]
@@ -526,31 +549,22 @@ def _lyap_frac_traj(S0, P, A2, C, tail, dt, n_trans, n_win, seg_len):
                 for j in range(dim):
                     v = abs(R[j, j])
                     dvec[j] = v if v > 1.0e-300 else 1.0e-300
-                seg_full = (nsp1 - seg_start) * dt
-                den = nsp1 - seg_start
-                if den < 1:
-                    den = 1
-                wf = (nsp1 - max(seg_start, n_trans)) / den
-                if wf < 0.0:
-                    wf = 0.0
+                win_steps = nsp1 - max(last, n_trans)
+                if win_steps < 0:
+                    win_steps = 0
+                wf = win_steps / max(1, nsp1 - last)
                 if wf > 1.0:
                     wf = 1.0
-                if nsp1 > n_trans:
-                    for j in range(dim):
-                        sums[n, j] += wf * log(dvec[j])
-                    wtime[n] += wf * seg_full
+                for j in range(dim):
+                    sums[n, j] += wf * log(dvec[j])
+                wtime[n] += win_steps * dt
+                _inv_upper(R, M, dim)
+                _mmul_frac(D0, M, JV)
                 for i in range(dim):
                     for j in range(dim):
-                        Qstart[i * dim + j] = Q[i, j]
-                        Phi[i, j] = Q[i, j]
-                for j in range(seg_len + 2):
-                    for c in range(dd):
-                        Phih[j, c] = 0.0
-                _mmul_frac(Jm, Phi, JV)
-                for i in range(dim):
-                    for j in range(dim):
-                        Phih[0, i * dim + j] = JV[i, j]
-                seg_start = nsp1
+                        D0[i, j] = JV[i, j]
+                _right_mul_hist(Gh, M, T, nsp1, dim)
+                last = nsp1
     return sums, wtime
 """
 
@@ -565,7 +579,7 @@ class _LyapFracKernel:
 
     def __init__(self, traj):
         # (S0[N,dim], P[N,npar], A2[N,Lw], C[N,Lw-1], tail[N], dt,
-        #  n_trans, n_win, seg_len) -> (sums[N,dim], wtime[N])
+        #  n_trans, n_win, qr_every) -> (sums[N,dim], wtime[N])
         self.traj = traj
 
 

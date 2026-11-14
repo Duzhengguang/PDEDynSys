@@ -103,7 +103,7 @@
 <main id="top">
 <header>
   <h1>PDEDynSys 偏微分方程动力系统 — 使用帮助</h1>
-  <div class="sub">PDEDynSys · 偏微分方程动力系统（PDE）· 支持 2–6 维整数阶 / 分数阶 / 随机 / 时滞 / 偏微方程组 · 帮助版本 v4.40.11</div>
+  <div class="sub">PDEDynSys · 偏微分方程动力系统（PDE）· 支持 2–6 维整数阶 / 分数阶 / 随机 / 时滞 / 偏微方程组 · 帮助版本 v4.40.12</div>
 </header>
 
 <section id="series-overview">
@@ -262,6 +262,12 @@
 <li><b>显示范围</b>：形如 <code>2,3</code>，<strong>只裁坐标轴、不动计算</strong>——想放大某个窗口不必重跑。</li>
 <li><b>多初值 / 初值模式</b>：初值框写多行时，每行各扫一遍全区间再叠加成一张图，用于揭示多稳区与迟滞。</li>
 </ul>
+<h4>分数阶 LE 谱：全历史 Benettin 与有限时间量</h4>
+<p>自本版起，分数阶切空间不再「分段重启」：每 <code>qr_every</code> 步做 QR 时，把<b>整段</b> J&Phi; 历史同步右乘 R<sup>-1</sup>。变分方程 D<sup>&alpha;</sup>&Phi;=J(x)&Phi; 对 &Phi; 线性齐次，右乘常数矩阵是合法重标度；旧实现每隔约 0.5 时间单位清空历史、把时间原点重开，稳定方向的代数衰减 E<sub>&alpha;</sub>(-c&middot;t<sup>&alpha;</sup>)~t<sup>-&alpha;</sup> 被换成段内短时增长，读数随段长漂移，稳定周期轨道会被误报成两个正指数（超混沌）。同时预测步的雅可比改在<b>状态预测值</b>处求值。</p>
+<p><b>判读要点</b>：分数阶 LE 是<b>有限时间量</b>。稳定方向按 t<sup>-&alpha;</sup> 代数衰减，故 L2/L3 随采样窗口增大趋近 0，<b>不是常数</b>；&Sigma;L=&lang;&nabla;&middot;F&rang; 的 Liouville 强自检不适用。只有真正失稳方向才给正的渐近指数。&alpha;=1 端点由公开入口自动回填整数阶 RK4（&Sigma;L 精确等于散度）。低 &alpha; 稳定周期段 L1 应在 0 附近，混沌带起始处才明显转正。</p>
+<p><b>耗时与快速预览</b>：全历史卷积是 O(n&sup2;)，默认口径（61 点 &alpha;、t_trans=50、t_win=300、dt=0.005，n=70000）实测约 <b>7.6 分钟</b>；瓶颈是卷积而非 QR 重标度。试形态可用快速口径 <code>t_trans=20 / t_win=60 / dt=0.01</code>（n=8000，N=61 约 4 秒），实测 &lambda;<sub>1</sub> 过零 &alpha;* 与标准口径差 &lt;0.0005。放大 dt 到 0.02 以上会使有限时间读数明显失真，正式出图请保持 dt=0.005~0.01。临界量精确复核仍可设 <code>DYNANASYS_LE_ENGINE=numpy</code>。</p>
+<p><b>PECE 公式与 Mathcad 写法</b>：Caputo + 乘积积分线性插值的 Adams&ndash;Bashforth&ndash;Moulton 型 PECE。令 m=n+1-j，则 <code>gamma1&middot;vb(j,n+1) = a(m)+b(m)</code>、<code>gamma2&middot;va(j,n+1) = a(m)+b(m+1) = C[m]</code>；本程序把预测器与校正器的两个求和合并为一次组合权重卷积，单步计算量更小。m=1 段含 0<sup>&alpha;</sup>，已改用解析极限 A(1)=1/&alpha;、B(1)=1/[&alpha;(&alpha;+1)]，避免非整数指数的零/负底数引发 NaN 或复数分支（数值与旧表逐位相同）；j=0 项对应标准 a(1)=h<sup>&alpha;</sup>/[&Gamma;(&alpha;)(&alpha;+1)]。</p>
+
 <h4>分数阶分岔（α&lt;1）与全历史积分</h4>
 <p>选中「分数阶」建模时，分岔图由 <b>fengine</b> 的 Caputo PECE 批量积分给出，<b>默认使用全历史卷积</b>，不再自动启用短记忆加速。Caputo 权重按 <code>t<sup>−α</sup></code> 幂律衰减，把历史截断到最近 L 步会留下 <code>O(L<sup>−α</sup>)</code> 尾差；在 α&lt;1 时这足以造出低 α 区的伪水平线与 1e27 量级野点，使「周期 → 倍周期 → 混沌带」的判读整体失真。全历史是 O(n²)，确实更慢，务必先小步数试跑。</p>
 <ul>
@@ -284,7 +290,7 @@
 </ul>
 
 <h4>分数阶 LE 谱的加速与精度</h4>
-<p><b>默认启用 Numba 整循环加速</b>：把 n_total 步的 PECE 卷积、变分方程与分段 QR 编译进一个 njit 核，并用 <code>prange</code> 按扫描点多核并行；同时预计算组合权重、绕过逐分量的 <code>broadcast_to</code>。实测默认口径（61 点 α、T_win=300、dt=0.005，n=70000）由外推约 23 分钟降到 <b>约 1.3 分钟</b>（首次含 JIT 编译约 1.7 分钟）。</p>
+<p><b>默认启用 Numba 整循环加速</b>：把 n_total 步的 PECE 卷积、变分方程与分段 QR 编译进一个 njit 核，并用 <code>prange</code> 按扫描点多核并行；同时预计算组合权重、绕过逐分量的 <code>broadcast_to</code>。实测默认口径（61 点 α、T_win=300、dt=0.005，n=70000）由外推约 23 分钟降到 <b>约 7.6 分钟</b>（首次含 JIT 编译约 1.7 分钟）。</p>
 <ul>
 <li><b>自动回退</b>：环境无 numba 时退回 NumPy 路径（约 2× 加速，且与此前版本<b>逐点 bitwise 相同</b>）；运行报告会写明「计算引擎: numba / numpy」及回退原因。</li>
 <li><b>精度边界</b>：Numba 路径的浮点累加顺序与 BLAS 不同，小规模偏差仅 1e-15 量级；长窗口混沌轨道会放大 ULP 差异，实测 61 点 / n=32000 时最大约 0.03~0.04（均值 &lt;0.002），多出现在 α 接近 1 的临界区。</li>
@@ -913,7 +919,7 @@ dz/dt = x*y - c*z
 
 
 <footer>
-  PDEDynSys 偏微分方程动力系统 · v4.40.11 · © 2026 陇南师范学院 · 人工智能辅助：WorkBuddy<br>
+  PDEDynSys 偏微分方程动力系统 · v4.40.12 · © 2026 陇南师范学院 · 人工智能辅助：WorkBuddy<br>
   本帮助文档位于程序目录的 <code>dynanasys/help.html</code>，也可用浏览器直接打开；按 <span class="kbd">F1</span> 随时调出。
 </footer>
 </main>

@@ -324,13 +324,13 @@ def _make_lyap_rhs(system, Pmat, N):
 def _lyap_numba(system, alphas, Pmat, ic0, t_trans, t_win, h, token=None):
     """分数阶 LE 谱的 Numba 整循环加速路径; 不可用返回 None 由调用方回退。
 
-    与 _lyap_batch_frac 数学同构(全记忆 PECE + 分段重启 QR), 但把 n_total
-    步的 Python 循环、每步 (N, n) 权重临时数组与 4 次右端调用编译进一个
-    njit 核, 并用 prange 按扫描点多核并行。按 16 行分块调用以便块间响应
+    与 _lyap_batch_frac 数学同构(全历史 PECE + QR 历史同步重标度), 但把
+    n_total 步的 Python 循环、每步 (N, n) 权重临时数组与 4 次右端调用编译进
+    一个 njit 核, 并用 prange 按扫描点多核并行。按 16 行分块调用以便块间响应
     取消与刷新进度; 首次调用需 JIT 编译数秒, 之后按系统表达式缓存。
 
     返回 (N, dim) 的降序 LE 谱; 任何失败均返回 None, 由 lyapunov_spectrum
-    自动回退到 bitwise 等价的 NumPy 路径(_lyap_batch_frac)。
+    自动回退到数学同构的 NumPy 路径(_lyap_batch_frac)。
     """
     global LAST_LE_INFO
     if LYAP_ENGINE == "numpy":
@@ -359,7 +359,7 @@ def _lyap_numba(system, alphas, Pmat, ic0, t_trans, t_win, h, token=None):
     C = np.ascontiguousarray(A2[:, :Lw - 1] + B2[:, 1:Lw])
     tail = np.ascontiguousarray(B2[:, 1])
     A2 = np.ascontiguousarray(A2)
-    seg_len = max(2, int(min(n_total, max(48, int(0.5 / h)))))
+    qr_every = max(2, int(min(n_total, max(48, int(0.5 / h)))))
 
     S0 = np.ascontiguousarray(np.tile(np.asarray(ic0, float), (N, 1)))
     if Pmat is None:
@@ -382,7 +382,7 @@ def _lyap_numba(system, alphas, Pmat, ic0, t_trans, t_win, h, token=None):
         sl = slice(i0, min(i0 + chunk, N))
         try:
             su, wt = kern.traj(S0[sl], P[sl], A2[sl], C[sl], tail[sl],
-                               float(h), n_trans, n_win, seg_len)
+                               float(h), n_trans, n_win, qr_every)
         except Exception as exc:
             LAST_LE_INFO = {"engine": "numpy", "reason": "核运行异常: %r" % (exc,)}
             return None
@@ -403,11 +403,13 @@ def lyapunov_spectrum(system, scan_param=None, p_start=None, p_end=None,
                       n_steps=0, ic=(0.95, 0.95, 0.0), t_trans=80.0,
                       t_win=300.0, dt=0.005, param_values=None, token=None,
                       mem_len=0):
-    """分数阶 Lyapunov 指数谱 (Caputo PECE + Benettin + 连续 QR)
+    """分数阶 Lyapunov 指数谱 (全历史 Caputo PECE + Benettin QR)
 
-    变分方程 ``D^α Φ = J(x) Φ`` 与状态 ``D^α x = f(x)`` 同阶, 在增广状态
-    ``Z = [x; vec(Φ)]`` 上做 Caputo PECE 推进; 每步对 Φ 做 QR 重正交化并累加
-    ``log|diag(R)| / (n_win·dt)`` 即各 Lyapunov 指数(降序已在 engine 端排序)。
+    变分方程 ``D^α Φ = J(x) Φ`` 与状态 ``D^α x = f(x)`` 同阶, 二者各自用
+    全历史 PECE 推进; 每隔若干步对 Φ 做 QR 重正交化并把**整段 JΦ 历史同步
+    右乘 R^{-1}**(变分方程线性, 重标度合法), 累加 ``log|diag(R)| / (n_win·dt)``
+    即各 Lyapunov 指数(降序已在 engine 端排序)。注意分数阶 LE 为有限时间量:
+    收缩方向按 ``t^{−α}`` 代数衰减, 负指数随窗口趋 0, ``ΣLE=⟨∇·F⟩`` 不适用。
 
     扫描量 scan_param
     ----------------
@@ -522,188 +524,136 @@ def _lyap_row_integer(system, Prow, ic0, t_trans, t_win, h, token):
 
 def _lyap_batch_frac(system, alphas, Pmat, ic0, t_trans, t_win, h,
                      token, mem_len):
-    """批量分数阶 Lyapunov 指数谱 (Caputo PECE + Benettin 分段重启 QR), 返回 (N, dim)
+    """批量分数阶 Lyapunov 指数谱 (全历史 Caputo PECE + Benettin QR), 返回 (N, dim)
 
-    变分方程 ``D^α Φ = J(x)Φ`` 与状态 ``D^α x = f(x)`` 同阶; 二者在增广状态上推进,
-    但分两条独立的历史缓冲处理:
+    变分方程 ``D^α Φ = J(x)Φ`` 与状态 ``D^α x = f(x)`` 同阶, 二者各自用**全历史**
+    PECE 积分。切空间每隔 ``qr_every`` 步做一次 QR 正交化并累加 ``log|diag R|``;
+    归一化时把**整段 JΦ 历史同步右乘 ``R^{-1}``**——变分方程对 Φ 线性齐次,
+    右乘常数矩阵是合法重标度, 非局部卷积历史因此不被破坏。
 
-    * **状态 x 用全记忆 PECE**——x 与 Φ 解耦, 必须精确积分(不受重启影响);
-    * **切空间 Φ 用"分段重启"Benettin**——每段从正交基 ``Q`` 出发, 段末对 ``Φ``
-      做 QR, 累加 ``log|diag(R)|`` 得到该段各方向的 LE 增量, 再把 ``Φ`` 重置为正交
-      基 ``Q`` 并清空该段 JΦ 历史, 继续下一段。
+    历史修正(本轮修复)
+    ------------------
+    旧实现「分段重启」(每段清空 ``Phih`` 并把基置为 Q)等价于每 0.5 时间单位把
+    Caputo 导数的时间原点重开一次: 稳定方向的代数衰减 ``E_α(−c·t^α)∼t^{−α}``
+    被换成每段的短时增长, 实测 ``LE ≈ λ·t_seg^{α−1}`` —— 由**段长**决定而非
+    由系统决定。常系数线性系统 ``diag(−2,−1,+0.5)``、α=0.95 上旧实现给出
+    ``[0.532, −1.041, −2.047]``, 解析真值 ``[0.4821, −0.089, −0.098]``,
+    而伪值公式恰给 ``−1.035 / −2.070``。只重置当前 Φ 而不同步历史会造成
+    ``+436`` 量级伪增长, 故正解是同步重标度, 而非清空历史。
 
-    为何必须分段重启而非"每步把 Q 反馈进历史": 分数阶 PECE 是**非局部**卷积, 历史
-    里存的是真实的 ``JΦ``; 若每步把正交化后的 ``Q`` 写回历史, 会把已累积的收缩/增长
-    记忆抹掉, 使切空间伪增长(旧版在此给出 +436 之类的荒谬正值)。分段重启把"度量"
-    (QR 取 log|R|) 与"历史"解耦——段内仍用真实 ``JΦ`` 卷积, 只在段边界重置基线,
-    既保住非局部记忆的正确性, 又靠频繁重启压制混沌放大导致的数值溢出。
+    ``jacobian`` 求值点: 切空间预测步在**状态预测值 ``yp_x``** 处求 J。旧实现
+    误把 ``(N, dim*dim)`` 的 Φ 展平当状态传入 ``fj``, 后者只取前 ``dim`` 列。
 
-    注意分数阶 LE 是**有限时间量**: 收缩方向的基本矩阵按代数律 ``E_α(−c·t^α)∼t^{−α}``
-    衰减, 故其 LE 随 ``T→∞`` 趋于 0 而非常数散度; 只有真正不稳定(``Re(μ^{1/α})>0``)
-    的方向才有正的渐近 LE。因此 h 越小、窗口越长结果越准, 散度约束 ``ΣLE=−div`` 仅在
-    ``T→0`` 成立, 不可直接用于校验。
+    理论边界: 分数阶 LE 是**有限时间量**。收缩模式按 ``E_α(−c·t^α)∼t^{−α}``
+    代数衰减, 故负指数随 ``T→∞`` 趋于 0 而非常数; 只有不稳定方向
+    ``Re(μ^{1/α})>0`` 才有正的渐近 LE。``ΣLE = ⟨∇·F⟩`` 的 Liouville 强自检
+    在分数阶下**不适用**, 不可用于校验。
 
-    参数 ``mem_len`` 在本实现中不再用于截断 x 的历史(分数阶短记忆尾差太大, 详见
-    ``pece_weight_tables`` 说明); 段长由 h 自动决定(段内时间 ≤ ~0.5, 至少 48 步),
-    以保证混沌放大下的数值稳定。
-
-    α=1 端点由 ``lyapunov_spectrum`` 的退化回填走 RK4 内核, 本函数不负责。
+    ``qr_every`` 只影响数值稳定性, 不影响结果(由 ``verify_le_fullmem.py`` 回归守护)。
+    ``mem_len`` 仅为接口兼容保留, 状态 x 一律全历史。α=1 端点由
+    ``lyapunov_spectrum`` 退化回填走 RK4 内核, 本函数不负责。
     """
+    alphas = np.asarray(alphas, dtype=float)
     N = len(alphas)
     dim = system.dim
-    a = np.asarray(alphas, dtype=float)
-    for av in np.unique(a):
+    dd = dim * dim
+
+    # 分块: 全历史 JΦ 缓冲 (N, n_total, dim, dim) 在默认口径 N=61/n=70000
+    # 约 308 MB; 按 8 行分块把峰值压到 ~40 MB, 并让 token 有机会响应取消。
+    chunk = 8
+    if N > chunk:
+        out = np.empty((N, dim), dtype=float)
+        Pfull = None if Pmat is None else np.asarray(Pmat)
+        for i0 in range(0, N, chunk):
+            sl = slice(i0, min(i0 + chunk, N))
+            Psub = None if Pfull is None else Pfull[sl]
+            if token is not None:
+                token.check()
+                token.report(i0 / float(N), "分数阶 LE 谱(全历史 Benettin)")
+            out[sl] = _lyap_batch_frac(system, alphas[sl], Psub, ic0,
+                                      t_trans, t_win, h, token, mem_len)
+        return out
+
+    for av in np.unique(alphas):
         F.check_alpha(av)
     n_trans = int(round(float(t_trans) / h))
     n_win = int(round(float(t_win) / h))
     n_total = n_trans + n_win
-
     Lw = n_total + 3
-    A2, B2 = F.pece_weight_tables(a, Lw - 1, h)         # (N, Lw)
-    tail = B2[:, 1][:, None]                            # (N, 1) 末项 b(1)
-
-    # 组合权重 C[k] = A[k] + B[k+1]: 第 n 步卷积权重即 C[n+1], C[n], ..., C[1]
-    # (首项需修正为 A[n+1])。预计算一次, 每步只 1 次 O(N*n) 拷贝, 替代原来
-    # concatenate(zeros, B[::-1]) + A[::-1] 的 3 次 O(N*n) 分配。
-    C = A2[:, :Lw - 1] + B2[:, 1:Lw]                    # (N, Lw-1)
+    A2, B2 = F.pece_weight_tables(alphas, Lw - 1, h)
+    C = A2[:, :Lw - 1] + B2[:, 1:Lw]                # 组合权重
+    tail = B2[:, 1][:, None]
     ff, fj = _make_lyap_rhs(system, Pmat, N)
-
-    # 分段长度: 段内时间 <= ~0.5, 且 >=48 步, 保证混沌放大下数值稳定
-    seg_len = int(min(n_total, max(48, int(0.5 / h))))
-    seg_len = max(2, seg_len)
+    qr_every = max(2, int(min(n_total, max(48, int(0.5 / h)))))
 
     # ---- 状态 x: 全记忆 ----
-    x0 = np.tile(np.asarray(ic0, float), (N, 1))         # (N, dim)
+    x0 = np.tile(np.asarray(ic0, float), (N, 1))
     Xh = np.empty((N, n_total + 2, dim), dtype=float)
     Xh[:, 0, :] = ff(0.0, x0, Pmat)
 
-    # ---- 切空间 Φ: 分段记忆 ----
-    Phih = np.empty((N, seg_len + 2, dim * dim), dtype=float)
-    Phi0 = np.tile(np.eye(dim).reshape(-1), (N, 1))      # (N, dim*dim) 初值 I
-    Qstart = Phi0.copy()
-    J0 = fj(0.0, x0, Pmat)                                  # (N, dim, dim)
-    Phih[:, 0, :] = np.einsum("nij,njk->nik", J0,
-                              Phi0.reshape(N, dim, dim)).reshape(N, dim * dim)
-
+    # ---- 切空间 Φ: 全历史, 历史项为 g_j = J(x_j) Φ_j ----
+    Phi0 = np.tile(np.eye(dim), (N, 1, 1))
+    Gh = np.empty((N, n_total + 2, dim, dim), dtype=float)
+    Gh[:, 0, :, :] = fj(0.0, x0, Pmat)                # J(x0) @ I
+    D0 = Phi0.copy()                                  # 当前标度下的初值
     sums = np.zeros((N, dim))
-    wtime = np.zeros(N)
-    seg_start = 0
-    ovf = 1.0e150                                        # 溢出保护阈值
+    t_acc = np.zeros(N)
+    last = np.zeros(N, dtype=int)
 
-    for ns in range(int(n_total)):                       # 生成 Z_{ns+1}
+    for ns in range(int(n_total)):                    # 生成 Z_{ns+1}
         nsp1 = ns + 1
-        m = ns - seg_start
-
-        # ---- 状态 x 全记忆 PECE ----
-        # 组合权重反序 (C[nsp1], ..., C[1])。必须强制拷贝: 长度 1 的负步长
-        # 切片会被 numpy 判为 contiguous, ascontiguousarray 直接返回视图,
-        # 下面修正首项时会写回污染 C 表, 后续所有步权重都错。
         W = np.array(C[:, nsp1:0:-1], order="C", copy=True)
-        W[:, 0] = A2[:, nsp1]                            # W[0] 无 b 项
+        W[:, 0] = A2[:, nsp1]
+
         Sx = np.matmul(W[:, None, :], Xh[:, :nsp1, :])[:, 0, :]
-        fnx = Xh[:, ns, :]
-        yp_x = x0 + Sx + tail * fnx
-        fn1p_x = ff((nsp1) * h, yp_x, Pmat)
+        yp_x = x0 + Sx + tail * Xh[:, ns, :]
+        fn1p_x = ff(nsp1 * h, yp_x, Pmat)
         xnew = x0 + Sx + tail * fn1p_x
         xnew = np.where(np.isfinite(xnew), xnew, x0)
         Xh[:, nsp1, :] = ff(nsp1 * h, xnew, Pmat)
 
-        # ---- 切空间 Φ 分段 PECE (局部距离权重) ----
-        W_l = np.array(C[:, m + 1:0:-1], order="C", copy=True)
-        W_l[:, 0] = A2[:, m + 1]
-        Sphi = np.matmul(W_l[:, None, :], Phih[:, :m + 1, :])[:, 0, :]
-        fnphi = Phih[:, m, :]
-        yp_phi = Qstart + Sphi + tail * fnphi
-        Jyp = fj((nsp1) * h, yp_phi, Pmat)
-        fn1p_phi = np.einsum("nij,njk->nik", Jyp,
-                             yp_phi.reshape(N, dim, dim)).reshape(N, dim * dim)
-        Phinew = Qstart + Sphi + tail * fn1p_phi
+        Sphi = np.matmul(W[:, None, :],
+                         Gh[:, :nsp1, :, :].reshape(N, nsp1, dd))[:, 0, :]
+        yp_phi = (D0.reshape(N, dd) + Sphi
+                  + tail * Gh[:, ns, :, :].reshape(N, dd))
+        Jyp = fj(nsp1 * h, yp_x, Pmat)                # 状态预测值处求 J
+        fn1p = np.einsum("nij,njk->nik", Jyp,
+                         yp_phi.reshape(N, dim, dim)).reshape(N, dd)
+        Phinew = D0.reshape(N, dd) + Sphi + tail * fn1p
+        ok = np.all(np.isfinite(Phinew), axis=1)
+        Phinew = np.where(ok[:, None], Phinew, D0.reshape(N, dd))
         Jxn = fj(nsp1 * h, xnew, Pmat)
-        Phih[:, m + 1, :] = np.einsum("nij,njk->nik", Jxn,
-                                      Phinew.reshape(N, dim, dim)).reshape(N, dim * dim)
+        Gh[:, nsp1, :, :] = np.einsum("nij,njk->nik", Jxn,
+                                      Phinew.reshape(N, dim, dim))
 
-        # ---- 段边界: QR 度量 + 重启(或溢出保护) ----
-        if m + 1 >= seg_len or nsp1 == n_total or np.max(np.abs(Phinew)) > ovf:
-            Phi_mat = Phinew.reshape(N, dim, dim)
+        # ---- QR 度量 + 历史同步重标度(不清空历史) ----
+        overflow = np.max(np.abs(Phinew)) > 1.0e100
+        if nsp1 % qr_every == 0 or nsp1 == n_total or overflow:
+            Pm = Phinew.reshape(N, dim, dim)
             d = np.empty((N, dim))
-            Q = np.empty_like(Phi_mat)
+            M = np.empty_like(Pm)
             for i in range(N):
-                Qi, Ri = np.linalg.qr(Phi_mat[i])
-                Q[i] = Qi
+                _, Ri = np.linalg.qr(Pm[i])
                 di = np.abs(np.diag(Ri))
                 d[i] = np.where(di < 1e-300, 1e-300, di)
-            # 仅累计落在采样窗内的那一段(按比例扣除瞬态部分)
-            seg_full = (nsp1 - seg_start) * h
-            win_frac = (nsp1 - max(seg_start, n_trans)) / max(1, (nsp1 - seg_start))
-            win_frac = min(1.0, max(0.0, win_frac))
-            if nsp1 > n_trans:
-                sums += win_frac * np.log(d)
-                wtime += win_frac * seg_full
-            Qstart = Q.reshape(N, dim * dim)
-            Phih[:] = 0.0
-            Phih[:, 0, :] = np.einsum("nij,njk->nik", Jxn,
-                                      Qstart.reshape(N, dim, dim)).reshape(N, dim * dim)
-            seg_start = nsp1
+                try:
+                    M[i] = np.linalg.inv(Ri)
+                except np.linalg.LinAlgError:
+                    M[i] = np.eye(dim)
+                    d[i] = 1.0
+            t_start = np.maximum(last, n_trans)
+            win_steps = np.maximum(0, nsp1 - t_start)
+            frac = (win_steps / np.maximum(1, nsp1 - last))[:, None]
+            sums += frac * np.log(d)
+            t_acc += win_steps * h
+            D0 = D0 @ M
+            Gh[:, :nsp1 + 1, :, :] = Gh[:, :nsp1 + 1, :, :] @ M[:, None, :, :]
+            last.fill(nsp1)
 
-    wtime = np.where(wtime <= 0, 1.0, wtime)
-    le = sums / wtime[:, None]                           # (N,dim)/(N,1) 逐行归一
+    le = sums / np.where(t_acc <= 0, 1.0, t_acc)[:, None]
     le.sort(axis=1)
-    le = le[:, ::-1]                                     # 降序, 与整数阶内核一致
-    return le
+    return le[:, ::-1]                                 # 降序
 
-
-def choose_step(dt, t_end, max_steps=20000):
-    """确定步长: 显式 dt 优先; 否则按 max_steps 反推, 保证步数不爆"""
-    if dt:
-        return float(dt)
-    t_end = float(t_end)
-    if t_end <= 0:
-        return 1e-3
-    return max(t_end / float(max_steps), 1e-4)
-
-
-def simulate(system, ic, t_end, n_points=8000, dt=None, max_steps=20000,
-             token=None):
-    """分数阶轨迹积分, 返回 (t, traj), traj 形如 (dim, n_points)
-
-    α=1 时直接转交整数阶引擎(走 RK4/Numba);
-    α<1 用 Caputo PECE。点数超过 n_points 时均匀下采样。
-
-    实际步长与步数写入模块级 LAST_INFO(供运行报告显示)。
-    """
-    ic = engine._as_ic(ic, system.dim)
-    if is_integer(system):
-        LAST_INFO.clear()
-        return engine.simulate(system, ic, t_end, n_points)
-
-    h_req = float(dt) if dt else 0.0
-    h = choose_step(dt, t_end, max_steps)
-    n_step = max(int(round(float(t_end) / h)), 1)
-    clamped = False
-    if n_step > max_steps:                     # 兜底: 绝不越过硬上限
-        h = float(t_end) / max_steps
-        n_step = max_steps
-        clamped = True
-    LAST_INFO.clear()
-    LAST_INFO.update(alpha=float(getattr(system, "alpha", 1.0)),
-                     orders=list(system.orders), dt=h, n_steps=n_step,
-                     dt_requested=(h_req or None), clamped=clamped)
-
-    def rhs(t, Y):
-        return system.f(t, Y, None)
-
-    Y = pece_batch(rhs, ic[None, :], orders_of(system), h, n_step,
-                   token=token, progress_label="分数阶积分")
-    traj = Y[:, 0, :]                          # (n_step+1, dim)
-    ts_full = np.arange(n_step + 1) * h
-    M = traj.shape[0]
-    if M > int(n_points):
-        idx = np.linspace(0, M - 1, int(n_points)).round().astype(int)
-        traj = traj[idx]
-        ts = ts_full[idx]
-    else:
-        ts = ts_full
-    return ts, traj.T
 
 
 # ======================================================================
