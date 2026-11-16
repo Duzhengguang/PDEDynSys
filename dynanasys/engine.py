@@ -2278,18 +2278,21 @@ def bifurcation(system, scan_param, p_start, p_end, n_steps,
 # ======================================================================
 def lyapunov_spectrum(system, scan_param=None, p_start=None, p_end=None,
                       n_steps=0, ic=(0.95, 0.95, 0.0), t_trans=80.0,
-                      t_win=300.0, dt=0.005, param_values=None, token=None):
+                      t_win=300.0, dt=0.005, param_values=None, token=None,
+                      phi_delayed=False):
     """Benettin 算法 + 连续 QR 分解, 参数维批量
 
     给定 scan_param 与区间 -> 返回 (pvals, LE) 且 LE 形如 (N, dim) 降序排列;
-    若 scan_param 为 None -> 只算单个参数点的谱, 返回 (None, LE(1,dim))
+    若 scan_param 为 None -> 只算单个参数点的谱, 返回 (None, LE(1,dim))。
+    分数阶系统转交 fengine; phi_delayed=True 时用「瞬态不推变分」口径
+    (变分方程 Φ 在 t_trans 以 I 重起步), 仅分数阶分支生效, 整数阶忽略。
     """
 
     if getattr(system, "is_fractional", False):
         from . import fengine
         return fengine.lyapunov_spectrum(
             system, scan_param, p_start, p_end, n_steps, ic, t_trans,
-            t_win, dt, param_values, token)
+            t_win, dt, param_values, token, phi_delayed=phi_delayed)
 
 
     dim = system.dim

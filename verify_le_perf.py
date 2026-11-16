@@ -105,7 +105,7 @@ def kernel_qr(s, alphas, ttr, twin, q, h=H):
     A2 = np.ascontiguousarray(A2)
     S0 = np.ascontiguousarray(np.tile(IC, (N, 1)))
     Pv = np.ascontiguousarray(np.tile(np.asarray(s.param_vector(), float), (N, 1)))
-    su, wt = kern.traj(S0, Pv, A2, C, tail, float(h), nt, nw, q)
+    su, wt = kern.traj(S0, Pv, A2, C, tail, float(h), nt, nw, q, 0)
     return np.sort(su / np.where(wt <= 0, 1.0, wt)[:, None], axis=1)[:, ::-1]
 
 
@@ -127,7 +127,7 @@ check("S2 分段重启已彻底移除",
       bool(_le_src) and "Phih[:] = 0.0" not in _le_src
       and "seg_len" not in _le_src and "Qstart" not in _le_src)
 check("S3 QR 时整段 JΦ 历史同步右乘 R^-1",
-      "Gh[:, :nsp1 + 1, :, :] @ M[:, None, :, :]" in _le_src
+      "Gh[:,:nsp1+1,:,:]@M[:,None,:,:]" in "".join(_le_src.split())
       and "def _right_mul_hist" in acc
       and "_right_mul_hist(Gh, M, T, nsp1, dim)" in acc)
 check("S4 jacobian 在状态预测值 yp_x 处求值",

@@ -321,7 +321,8 @@ def _make_lyap_rhs(system, Pmat, N):
     return _ff, _fJ
 
 
-def _lyap_numba(system, alphas, Pmat, ic0, t_trans, t_win, h, token=None):
+def _lyap_numba(system, alphas, Pmat, ic0, t_trans, t_win, h, token=None,
+                phi_delayed=False):
     """分数阶 LE 谱的 Numba 整循环加速路径; 不可用返回 None 由调用方回退。
 
     与 _lyap_batch_frac 数学同构(全历史 PECE + QR 历史同步重标度), 但把
@@ -382,7 +383,8 @@ def _lyap_numba(system, alphas, Pmat, ic0, t_trans, t_win, h, token=None):
         sl = slice(i0, min(i0 + chunk, N))
         try:
             su, wt = kern.traj(S0[sl], P[sl], A2[sl], C[sl], tail[sl],
-                               float(h), n_trans, n_win, qr_every)
+                               float(h), n_trans, n_win, qr_every,
+                               1 if phi_delayed else 0)
         except Exception as exc:
             LAST_LE_INFO = {"engine": "numpy", "reason": "核运行异常: %r" % (exc,)}
             return None
@@ -402,7 +404,7 @@ def _lyap_numba(system, alphas, Pmat, ic0, t_trans, t_win, h, token=None):
 def lyapunov_spectrum(system, scan_param=None, p_start=None, p_end=None,
                       n_steps=0, ic=(0.95, 0.95, 0.0), t_trans=80.0,
                       t_win=300.0, dt=0.005, param_values=None, token=None,
-                      mem_len=0):
+                      mem_len=0, phi_delayed=False):
     """分数阶 Lyapunov 指数谱 (全历史 Caputo PECE + Benettin QR)
 
     变分方程 ``D^α Φ = J(x) Φ`` 与状态 ``D^α x = f(x)`` 同阶, 二者各自用
@@ -416,6 +418,16 @@ def lyapunov_spectrum(system, scan_param=None, p_start=None, p_end=None,
     * None / ""        -> 单点谱 (α 取 system.orders)
     * is_alpha_name    -> 扫描阶数 α ∈ [p_start, p_end]  (横向看 LE 随阶数变化)
     * 系统参数名       -> 扫描该参数 (α 固定为 system.orders)
+
+    口径 phi_delayed (v2.39.0 新增, 默认 False)
+    ----------------
+    * False (P 口径): Φ 从 t=0 以 I 起步全程演化, 瞬态段不计分 —— 收缩方向
+      读数为 -(α/T)·ln(1+T/t₀), 收缩率在比值中相消, 随瞬态时长漂移。
+    * True  (D 口径, 「瞬态不推变分」): 瞬态段只积分状态 x, 变分方程在
+      t_trans 处以 Φ=I 局部重起步(g[0]=J(x(t_trans))·I, 严格等价于从 t_trans
+      重启 P 递推; n_trans=0 时 D ≡ P)。负部保留 ln|收缩率| 信息且与瞬态
+      无关, 但仍是有限时间量(~ -(α·lnT)/T 主导), 不是渐近常数。λ₁(混沌
+      判据)两口径一致。仅对分数阶分支生效。
 
     退化: 系统本身是整数阶(orders≡1)时, 直接转交 engine 的整数阶内核,
     结果与本程序整数阶 Lyapunov 谱完全一致; α 扫描中恰好 α=1 的端点亦会落到
@@ -470,10 +482,11 @@ def lyapunov_spectrum(system, scan_param=None, p_start=None, p_end=None,
         else:
             mem_len = 0
 
-    le = _lyap_numba(system, alphas, Pmat, ic0, t_trans, t_win, h, token)
+    le = _lyap_numba(system, alphas, Pmat, ic0, t_trans, t_win, h, token,
+                     phi_delayed)
     if le is None:
         le = _lyap_batch_frac(system, alphas, Pmat, ic0, t_trans, t_win, h,
-                              token, mem_len)
+                              token, mem_len, phi_delayed)
     # α=1 行退化回填(精确整数阶), 保证 α 扫描端点与整数阶结果一致
     for i in range(N):
         if alphas[i] >= 1.0 - 1e-9:
@@ -523,7 +536,7 @@ def _lyap_row_integer(system, Prow, ic0, t_trans, t_win, h, token):
 
 
 def _lyap_batch_frac(system, alphas, Pmat, ic0, t_trans, t_win, h,
-                     token, mem_len):
+                     token, mem_len, phi_delayed=False):
     """批量分数阶 Lyapunov 指数谱 (全历史 Caputo PECE + Benettin QR), 返回 (N, dim)
 
     变分方程 ``D^α Φ = J(x)Φ`` 与状态 ``D^α x = f(x)`` 同阶, 二者各自用**全历史**
@@ -571,7 +584,8 @@ def _lyap_batch_frac(system, alphas, Pmat, ic0, t_trans, t_win, h,
                 token.check()
                 token.report(i0 / float(N), "分数阶 LE 谱(全历史 Benettin)")
             out[sl] = _lyap_batch_frac(system, alphas[sl], Psub, ic0,
-                                      t_trans, t_win, h, token, mem_len)
+                                      t_trans, t_win, h, token, mem_len,
+                                      phi_delayed)
         return out
 
     for av in np.unique(alphas):
@@ -593,8 +607,15 @@ def _lyap_batch_frac(system, alphas, Pmat, ic0, t_trans, t_win, h,
 
     # ---- 切空间 Φ: 全历史, 历史项为 g_j = J(x_j) Φ_j ----
     Phi0 = np.tile(np.eye(dim), (N, 1, 1))
-    Gh = np.empty((N, n_total + 2, dim, dim), dtype=float)
-    Gh[:, 0, :, :] = fj(0.0, x0, Pmat)                # J(x0) @ I
+    if phi_delayed:
+        # D 口径(瞬态不推变分): Φ 的 Caputo 原点取在 t_trans, 只保留窗口局部
+        # 历史 g[j] = J(x_{n_trans+j})·Φ_j, 递推与 P 口径完全同构(权重平移不变)。
+        Gh = np.zeros((N, n_win + 2, dim, dim), dtype=float)
+        if n_trans == 0:
+            Gh[:, 0, :, :] = fj(0.0, x0, Pmat)        # g[0] = J(x_0)·I
+    else:
+        Gh = np.empty((N, n_total + 2, dim, dim), dtype=float)
+        Gh[:, 0, :, :] = fj(0.0, x0, Pmat)            # J(x0) @ I
     D0 = Phi0.copy()                                  # 当前标度下的初值
     sums = np.zeros((N, dim))
     t_acc = np.zeros(N)
@@ -612,10 +633,27 @@ def _lyap_batch_frac(system, alphas, Pmat, ic0, t_trans, t_win, h,
         xnew = np.where(np.isfinite(xnew), xnew, x0)
         Xh[:, nsp1, :] = ff(nsp1 * h, xnew, Pmat)
 
-        Sphi = np.matmul(W[:, None, :],
-                         Gh[:, :nsp1, :, :].reshape(N, nsp1, dd))[:, 0, :]
-        yp_phi = (D0.reshape(N, dd) + Sphi
-                  + tail * Gh[:, ns, :, :].reshape(N, dd))
+        if phi_delayed and nsp1 <= n_trans:
+            if nsp1 == n_trans:
+                # g[0] = J(x(t_trans))·I: 局部递推的历史首项(与 P 口径的
+                # g[0] = J(x_0)·I 同构), 使 D 口径严格等价于"从 t_trans 重启
+                # P 递推"; n_trans=0 时 D ≡ P。
+                Gh[:, 0, :, :] = fj(n_trans * h, xnew, Pmat)
+            continue                                  # 瞬态段不推变分方程
+
+        if phi_delayed:
+            kp1 = nsp1 - n_trans                      # 局部步数 (>=1)
+            Wl = np.array(C[:, kp1:0:-1], order="C", copy=True)
+            Wl[:, 0] = A2[:, kp1]
+            Sphi = np.matmul(Wl[:, None, :],
+                             Gh[:, :kp1, :, :].reshape(N, kp1, dd))[:, 0, :]
+            yp_phi = (D0.reshape(N, dd) + Sphi
+                      + tail * Gh[:, kp1 - 1, :, :].reshape(N, dd))
+        else:
+            Sphi = np.matmul(W[:, None, :],
+                             Gh[:, :nsp1, :, :].reshape(N, nsp1, dd))[:, 0, :]
+            yp_phi = (D0.reshape(N, dd) + Sphi
+                      + tail * Gh[:, ns, :, :].reshape(N, dd))
         Jyp = fj(nsp1 * h, yp_x, Pmat)                # 状态预测值处求 J
         fn1p = np.einsum("nij,njk->nik", Jyp,
                          yp_phi.reshape(N, dim, dim)).reshape(N, dd)
@@ -623,12 +661,20 @@ def _lyap_batch_frac(system, alphas, Pmat, ic0, t_trans, t_win, h,
         ok = np.all(np.isfinite(Phinew), axis=1)
         Phinew = np.where(ok[:, None], Phinew, D0.reshape(N, dd))
         Jxn = fj(nsp1 * h, xnew, Pmat)
-        Gh[:, nsp1, :, :] = np.einsum("nij,njk->nik", Jxn,
-                                      Phinew.reshape(N, dim, dim))
+        if phi_delayed:
+            Gh[:, kp1, :, :] = np.einsum("nij,njk->nik", Jxn,
+                                         Phinew.reshape(N, dim, dim))
+        else:
+            Gh[:, nsp1, :, :] = np.einsum("nij,njk->nik", Jxn,
+                                          Phinew.reshape(N, dim, dim))
 
         # ---- QR 度量 + 历史同步重标度(不清空历史) ----
         overflow = np.max(np.abs(Phinew)) > 1.0e100
-        if nsp1 % qr_every == 0 or nsp1 == n_total or overflow:
+        if phi_delayed:
+            do_qr = (kp1 % qr_every == 0) or (kp1 == n_win) or overflow
+        else:
+            do_qr = (nsp1 % qr_every == 0) or (nsp1 == n_total) or overflow
+        if do_qr:
             Pm = Phinew.reshape(N, dim, dim)
             d = np.empty((N, dim))
             M = np.empty_like(Pm)
@@ -641,14 +687,24 @@ def _lyap_batch_frac(system, alphas, Pmat, ic0, t_trans, t_win, h,
                 except np.linalg.LinAlgError:
                     M[i] = np.eye(dim)
                     d[i] = 1.0
-            t_start = np.maximum(last, n_trans)
-            win_steps = np.maximum(0, nsp1 - t_start)
-            frac = (win_steps / np.maximum(1, nsp1 - last))[:, None]
-            sums += frac * np.log(d)
-            t_acc += win_steps * h
-            D0 = D0 @ M
-            Gh[:, :nsp1 + 1, :, :] = Gh[:, :nsp1 + 1, :, :] @ M[:, None, :, :]
-            last.fill(nsp1)
+            if phi_delayed:
+                # D 口径: QR 全部落在采样窗内, 全额计分(局部步数差)
+                sums += np.log(d)
+                t_acc += (kp1 - last) * h
+                D0 = D0 @ M
+                Gh[:, :kp1 + 1, :, :] = (Gh[:, :kp1 + 1, :, :]
+                                         @ M[:, None, :, :])
+                last.fill(kp1)
+            else:
+                t_start = np.maximum(last, n_trans)
+                win_steps = np.maximum(0, nsp1 - t_start)
+                frac = (win_steps / np.maximum(1, nsp1 - last))[:, None]
+                sums += frac * np.log(d)
+                t_acc += win_steps * h
+                D0 = D0 @ M
+                Gh[:, :nsp1 + 1, :, :] = (Gh[:, :nsp1 + 1, :, :]
+                                          @ M[:, None, :, :])
+                last.fill(nsp1)
 
     le = sums / np.where(t_acc <= 0, 1.0, t_acc)[:, None]
     le.sort(axis=1)

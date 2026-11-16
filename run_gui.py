@@ -706,7 +706,14 @@ class App(tk.Tk):
                        second_label="采样时长", second_key="le_win",
                        second_default="300")
         self._grid_row(lf, 4, "步长 dt:", "le_dt", None, "0.005", width=8)
-        ttk.Label(lf, text="提示: 步数×采样时长/dt 决定耗时; 先用小步数试跑。",
+        # v2.39.0 分数阶 LE 口径开关: 勾选后变分方程在瞬态末端以 Φ=I 重起步
+        # (负部保留收缩率信息、不随瞬态漂移); 默认不勾选 = 现口径, 结果不变。
+        self.le_phi_delayed = tk.BooleanVar(value=False)
+        ttk.Checkbutton(lf, text="瞬态不推变分",
+                        variable=self.le_phi_delayed).grid(
+            row=4, column=1, columnspan=2, sticky=tk.W, padx=(10, 0))
+        ttk.Label(lf, text="提示: 步数×采样时长/dt 决定耗时; 先用小步数试跑。"
+                           "「瞬态不推变分」仅对分数阶 LE 谱生效。",
                   foreground="#666").grid(row=5, column=0, columnspan=5,
                                           sticky=tk.W, pady=(2, 0))
 
@@ -5860,7 +5867,8 @@ class App(tk.Tk):
                 _, le = engine.lyapunov_spectrum(
                     system, pname, param_values=vals,
                     ic=ic, t_trans=t_trans, t_win=t_win, dt=dt,
-                    token=self.token)
+                    token=self.token,
+                    phi_delayed=self.le_phi_delayed.get())
                 lines = ["计算结果:"]
                 if getattr(system, "is_fractional", False):
                     lines.append("注: 分数阶 (α<1) LE 为有限时间指数 (Caputo PECE + "
@@ -7053,6 +7061,7 @@ class App(tk.Tk):
             le_t_trans=f(self.le_trans_var, 50.0),
             le_t_win=f(self.le_win_var, 300.0),
             le_dt=f(self.le_dt_var, 0.005),
+            le_phi_delayed=self.le_phi_delayed.get(),
             sd_method=self.sd_method_var.get() or "em",
             sd_n_mc=i(self.sd_nmc_var, 20),
             sd_seed=i(self.sd_seed_var, 20260101),
@@ -8940,7 +8949,8 @@ class App(tk.Tk):
             try:
                 _, le = engine.lyapunov_spectrum(
                     system, ic=ic, t_trans=t_trans, t_win=t_win, dt=dt,
-                    token=self.token)
+                    token=self.token,
+                    phi_delayed=self.le_phi_delayed.get())
                 row = [float(v) for v in np.asarray(le, dtype=float).ravel()]
                 d = kaplan_yorke_dimension(row)
                 ls = ", ".join(f"L{k+1}={v:+.4f}"

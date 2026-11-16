@@ -446,7 +446,7 @@ def _right_mul_hist(Gh, M, T, upto, dim):
 
 
 @njit(parallel=True, fastmath=False)
-def _lyap_frac_traj(S0, P, A2, C, tail, dt, n_trans, n_win, qr_every):
+def _lyap_frac_traj(S0, P, A2, C, tail, dt, n_trans, n_win, qr_every, delayed):
     N = S0.shape[0]
     dim = S0.shape[1]
     n_total = n_trans + n_win
@@ -459,7 +459,11 @@ def _lyap_frac_traj(S0, P, A2, C, tail, dt, n_trans, n_win, qr_every):
             x0[i] = S0[n, i]
         Pn = P[n]
         Xh = np.zeros((n_total + 2, dim))
-        Gh = np.zeros((n_total + 2, dim, dim))
+        if delayed == 1:
+            # D 口径(瞬态不推变分): 只需窗口局部历史 g[j] = J(x_{n_trans+j})·Φ_j
+            GhL = np.zeros((n_win + 2, dim, dim))
+        else:
+            Gh = np.zeros((n_total + 2, dim, dim))
         D0 = np.eye(dim)
         Sx = np.zeros(dim)
         Sphi = np.zeros(dd)
@@ -483,27 +487,44 @@ def _lyap_frac_traj(S0, P, A2, C, tail, dt, n_trans, n_win, qr_every):
         for i in range(dim):
             Xh[0, i] = fn[i]
         _j_vec(yp, Pn, Jm)
-        for i in range(dim):
-            for j in range(dim):
-                Gh[0, i, j] = Jm[i, j]
+        if delayed == 1:
+            if n_trans == 0:
+                # g[0] = J(x_0)·I (n_trans=0 时 D ≡ P)
+                for i in range(dim):
+                    for j in range(dim):
+                        GhL[0, i, j] = Jm[i, j]
+        else:
+            for i in range(dim):
+                for j in range(dim):
+                    Gh[0, i, j] = Jm[i, j]
         last = 0
+        last_k = 0
         for ns in range(n_total):
             nsp1 = ns + 1
-            # ---- 状态 x: 全历史 PECE 卷积 ----
+            # ---- 状态 x: 全历史 PECE 卷积 (两种口径相同) ----
             for d in range(dim):
                 Sx[d] = 0.0
             for c in range(dd):
                 Sphi[c] = 0.0
-            for j in range(nsp1):
-                if j == 0:
-                    w = A2[n, nsp1]
-                else:
-                    w = C[n, nsp1 - j]
-                for d in range(dim):
-                    Sx[d] += w * Xh[j, d]
-                for i in range(dim):
-                    for c in range(dim):
-                        Sphi[i * dim + c] += w * Gh[j, i, c]
+            if delayed == 1:
+                for j in range(nsp1):
+                    if j == 0:
+                        w = A2[n, nsp1]
+                    else:
+                        w = C[n, nsp1 - j]
+                    for d in range(dim):
+                        Sx[d] += w * Xh[j, d]
+            else:
+                for j in range(nsp1):
+                    if j == 0:
+                        w = A2[n, nsp1]
+                    else:
+                        w = C[n, nsp1 - j]
+                    for d in range(dim):
+                        Sx[d] += w * Xh[j, d]
+                    for i in range(dim):
+                        for c in range(dim):
+                            Sphi[i * dim + c] += w * Gh[j, i, c]
             for d in range(dim):
                 yp[d] = x0[d] + Sx[d] + tl * Xh[ns, d]
             _f_vec(yp, Pn, fyp)
@@ -513,58 +534,125 @@ def _lyap_frac_traj(S0, P, A2, C, tail, dt, n_trans, n_win, qr_every):
             _f_vec(xnew, Pn, fn)
             for d in range(dim):
                 Xh[nsp1, d] = fn[d]
-            # ---- 切空间 Phi: 同一套全历史权重 ----
-            for c in range(dd):
-                ypp[c] = D0[c // dim, c % dim] + Sphi[c] + tl * Gh[ns, c // dim, c % dim]
-            _j_vec(yp, Pn, Jm)                 # 状态预测值 yp_x 处求 J (修正点)
-            for i in range(dim):
-                for j in range(dim):
-                    Phi[i, j] = ypp[i * dim + j]
-            _mmul_frac(Jm, Phi, JV)
-            for i in range(dim):
-                for j in range(dim):
-                    fpp[i * dim + j] = JV[i, j]
-            for c in range(dd):
-                Phinew[c] = D0[c // dim, c % dim] + Sphi[c] + tl * fpp[c]
-            for i in range(dim):
-                for j in range(dim):
-                    Phi[i, j] = Phinew[i * dim + j]
-            _j_vec(xnew, Pn, Jm)
-            _mmul_frac(Jm, Phi, JV)
-            for i in range(dim):
-                for j in range(dim):
-                    Gh[nsp1, i, j] = JV[i, j]
-            # ---- QR 度量 + 历史同步重标度 ----
-            mx = 0.0
-            for c in range(dd):
-                av = abs(Phinew[c])
-                if av > mx:
-                    mx = av
-            if (nsp1 % qr_every == 0) or (nsp1 == n_total) or (mx > 1.0e100):
+            # ---- 切空间 Phi ----
+            if delayed == 1:
+                if nsp1 <= n_trans:
+                    if nsp1 == n_trans:
+                        # g[0] = J(x(t_trans))·I: 局部递推历史首项, 使 D 口径
+                        # 严格等价于从 t_trans 重启 P 递推
+                        _j_vec(xnew, Pn, Jm)
+                        for i in range(dim):
+                            for j in range(dim):
+                                GhL[0, i, j] = Jm[i, j]
+                    continue          # 瞬态段不推变分方程
+                kp1 = nsp1 - n_trans
+                # 局部卷积: 权重只依赖步数差(均匀网格平移不变)
+                for j in range(kp1):
+                    if j == 0:
+                        w = A2[n, kp1]
+                    else:
+                        w = C[n, kp1 - j]
+                    for i in range(dim):
+                        for c in range(dim):
+                            Sphi[i * dim + c] += w * GhL[j, i, c]
+                for c in range(dd):
+                    ypp[c] = D0[c // dim, c % dim] + Sphi[c] + tl * GhL[kp1 - 1, c // dim, c % dim]
+                _j_vec(yp, Pn, Jm)             # 状态预测值 yp_x 处求 J
+                for i in range(dim):
+                    for j in range(dim):
+                        Phi[i, j] = ypp[i * dim + j]
+                _mmul_frac(Jm, Phi, JV)
+                for i in range(dim):
+                    for j in range(dim):
+                        fpp[i * dim + j] = JV[i, j]
+                for c in range(dd):
+                    Phinew[c] = D0[c // dim, c % dim] + Sphi[c] + tl * fpp[c]
                 for i in range(dim):
                     for j in range(dim):
                         Phi[i, j] = Phinew[i * dim + j]
-                Q, R = np.linalg.qr(Phi)
-                dvec = np.empty(dim)
-                for j in range(dim):
-                    v = abs(R[j, j])
-                    dvec[j] = v if v > 1.0e-300 else 1.0e-300
-                win_steps = nsp1 - max(last, n_trans)
-                if win_steps < 0:
-                    win_steps = 0
-                wf = win_steps / max(1, nsp1 - last)
-                if wf > 1.0:
-                    wf = 1.0
-                for j in range(dim):
-                    sums[n, j] += wf * log(dvec[j])
-                wtime[n] += win_steps * dt
-                _inv_upper(R, M, dim)
-                _mmul_frac(D0, M, JV)
+                _j_vec(xnew, Pn, Jm)
+                _mmul_frac(Jm, Phi, JV)
                 for i in range(dim):
                     for j in range(dim):
-                        D0[i, j] = JV[i, j]
-                _right_mul_hist(Gh, M, T, nsp1, dim)
-                last = nsp1
+                        GhL[kp1, i, j] = JV[i, j]
+                # ---- QR 度量 + 历史同步重标度 (窗口内全额计分) ----
+                mx = 0.0
+                for c in range(dd):
+                    av = abs(Phinew[c])
+                    if av > mx:
+                        mx = av
+                if (kp1 % qr_every == 0) or (kp1 == n_win) or (mx > 1.0e100):
+                    for i in range(dim):
+                        for j in range(dim):
+                            Phi[i, j] = Phinew[i * dim + j]
+                    Q, R = np.linalg.qr(Phi)
+                    dvec = np.empty(dim)
+                    for j in range(dim):
+                        v = abs(R[j, j])
+                        dvec[j] = v if v > 1.0e-300 else 1.0e-300
+                    for j in range(dim):
+                        sums[n, j] += log(dvec[j])
+                    wtime[n] += (kp1 - last_k) * dt
+                    _inv_upper(R, M, dim)
+                    _mmul_frac(D0, M, JV)
+                    for i in range(dim):
+                        for j in range(dim):
+                            D0[i, j] = JV[i, j]
+                    _right_mul_hist(GhL, M, T, kp1, dim)
+                    last_k = kp1
+            else:
+                # ---- P 口径: 同一套全历史权重 ----
+                for c in range(dd):
+                    ypp[c] = D0[c // dim, c % dim] + Sphi[c] + tl * Gh[ns, c // dim, c % dim]
+                _j_vec(yp, Pn, Jm)                 # 状态预测值 yp_x 处求 J (修正点)
+                for i in range(dim):
+                    for j in range(dim):
+                        Phi[i, j] = ypp[i * dim + j]
+                _mmul_frac(Jm, Phi, JV)
+                for i in range(dim):
+                    for j in range(dim):
+                        fpp[i * dim + j] = JV[i, j]
+                for c in range(dd):
+                    Phinew[c] = D0[c // dim, c % dim] + Sphi[c] + tl * fpp[c]
+                for i in range(dim):
+                    for j in range(dim):
+                        Phi[i, j] = Phinew[i * dim + j]
+                _j_vec(xnew, Pn, Jm)
+                _mmul_frac(Jm, Phi, JV)
+                for i in range(dim):
+                    for j in range(dim):
+                        Gh[nsp1, i, j] = JV[i, j]
+                # ---- QR 度量 + 历史同步重标度 ----
+                mx = 0.0
+                for c in range(dd):
+                    av = abs(Phinew[c])
+                    if av > mx:
+                        mx = av
+                if (nsp1 % qr_every == 0) or (nsp1 == n_total) or (mx > 1.0e100):
+                    for i in range(dim):
+                        for j in range(dim):
+                            Phi[i, j] = Phinew[i * dim + j]
+                    Q, R = np.linalg.qr(Phi)
+                    dvec = np.empty(dim)
+                    for j in range(dim):
+                        v = abs(R[j, j])
+                        dvec[j] = v if v > 1.0e-300 else 1.0e-300
+                    win_steps = nsp1 - max(last, n_trans)
+                    if win_steps < 0:
+                        win_steps = 0
+                    wf = win_steps / max(1, nsp1 - last)
+                    if wf > 1.0:
+                        wf = 1.0
+                    for j in range(dim):
+                        sums[n, j] += wf * log(dvec[j])
+                    wtime[n] += win_steps * dt
+                    _inv_upper(R, M, dim)
+                    _mmul_frac(D0, M, JV)
+                    for i in range(dim):
+                        for j in range(dim):
+                            D0[i, j] = JV[i, j]
+                    _right_mul_hist(Gh, M, T, nsp1, dim)
+                    last = nsp1
     return sums, wtime
 """
 
@@ -579,7 +667,9 @@ class _LyapFracKernel:
 
     def __init__(self, traj):
         # (S0[N,dim], P[N,npar], A2[N,Lw], C[N,Lw-1], tail[N], dt,
-        #  n_trans, n_win, qr_every) -> (sums[N,dim], wtime[N])
+        #  n_trans, n_win, qr_every, delayed) -> (sums[N,dim], wtime[N])
+        # delayed: 0=P 口径(Φ 从 t=0 起步, 瞬态不计分); 1=D 口径(瞬态不推变分,
+        #          Φ 在 t_trans 以 I 局部重起步, 窗口内全额计分)
         self.traj = traj
 
 

@@ -399,6 +399,9 @@ class AnalysisConfig:
                 # --- Lyapunov ---
                 le_param="", le_start=0.0, le_end=6.0, le_steps=120,
                 le_t_trans=80.0, le_t_win=300.0, le_dt=0.005,
+                # v4.41.0 分数阶 LE 口径: True=「瞬态不推变分」(Φ 在 t_trans
+                # 以 I 局部重起步); False=现口径(Φ 从 t=0 起步, 瞬态不计分)。
+                le_phi_delayed=False,
                 # --- v1.1 扩展分析 ---
                 # 功率谱
                 do_power=False, pw_var=None,
@@ -479,6 +482,7 @@ class AnalysisConfig:
         self.le_t_trans = float(le_t_trans)
         self.le_t_win = float(le_t_win)
         self.le_dt = float(le_dt)
+        self.le_phi_delayed = bool(le_phi_delayed)
 
         # --- v1.1 扩展分析 ---
         self.do_power = bool(do_power)
@@ -1028,7 +1032,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                 pvals, le = engine.lyapunov_spectrum(
                     system, sp, cfg.le_start, cfg.le_end, cfg.le_steps,
                     ic=cfg.ic_list[0], t_trans=cfg.le_t_trans,
-                    t_win=cfg.le_t_win, dt=cfg.le_dt, token=token)
+                    t_win=cfg.le_t_win, dt=cfg.le_dt, token=token,
+                    phi_delayed=cfg.le_phi_delayed)
                 # 单点谱 (sp=None) 时内核返回 1D (dim,), 统一规整为 (1, dim),
                 # 供报告取值 / CSV 导出 / plot_lyapunov 共用。
                 le = np.asarray(le, dtype=float)
@@ -1038,7 +1043,9 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                 report.append(f"[Lyapunov 谱] 分数阶扫描量={sp_name} "
                               f"∈ [{cfg.le_start:g}, {cfg.le_end:g}] × "
                               f"{cfg.le_steps} 步, T_win={cfg.le_t_win:g}, "
-                              f"dt={cfg.le_dt:g}")
+                              f"dt={cfg.le_dt:g}"
+                              + ("；口径=瞬态不推变分(负部含收缩率信息,"
+                                 "仍为有限时间量)" if cfg.le_phi_delayed else ""))
                 _eng = getattr(fengine, "LAST_LE_INFO", {}) or {}
                 report.append("[Lyapunov 谱] 计算引擎: %s%s" % (
                     _eng.get("engine", "?"),
