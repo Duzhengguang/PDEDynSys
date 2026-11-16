@@ -711,7 +711,7 @@ class App(tk.Tk):
         self.le_phi_delayed = tk.BooleanVar(value=False)
         ttk.Checkbutton(lf, text="瞬态不推变分",
                         variable=self.le_phi_delayed).grid(
-            row=4, column=1, columnspan=2, sticky=tk.W, padx=(10, 0))
+            row=4, column=2, columnspan=2, sticky=tk.W, padx=(10, 0))
         ttk.Label(lf, text="提示: 步数×采样时长/dt 决定耗时; 先用小步数试跑。"
                            "「瞬态不推变分」仅对分数阶 LE 谱生效。",
                   foreground="#666").grid(row=5, column=0, columnspan=5,

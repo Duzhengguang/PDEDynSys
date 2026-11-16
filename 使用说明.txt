@@ -16,7 +16,7 @@ DynAnaSys（动力学分析系统，Dynamic Analysis System）是由陇南师范
 
 此外，每条产品线另有一个重构面板版（仓库名带 -panel 后缀，如 ODEDynSys-panel），其功能与对应官方版完全一致，仅界面组织方式不同，二者各自独立演进。
 
-PDEDynSys —— 偏微分方程动力系统（DynAnaSys 系列）  v4.41.0
+PDEDynSys —— 偏微分方程动力系统（DynAnaSys 系列）  v4.41.1
 ================================================================
 
 人工智能辅助：WorkBuddy
