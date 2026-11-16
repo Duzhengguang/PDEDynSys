@@ -2026,7 +2026,8 @@ def bifurcation(system, scan_param, p_start, p_end, n_steps,
                 ic=(0.95, 0.95, 0.0), t_trans=100.0, t_win=300.0, dt=0.005,
                 plane_var=None, plane_val=0.0, direction="up",
                 record_var=None, method="poincare", mode="fixed",
-                use_eq_section=False, token=None, ic_multi=None):
+                use_eq_section=False, token=None, ic_multi=None,
+                max_steps=12000):
     """分岔扫描
 
     method : 'poincare' 截面法(默认, 与原程序一致) | 'max' 局部极大值法
@@ -2053,12 +2054,13 @@ def bifurcation(system, scan_param, p_start, p_end, n_steps,
                 system, a_start, float(p_end), n_steps, ic=ic,
                 t_trans=t_trans, t_win=t_win, dt=dt, plane_var=plane_var,
                 plane_val=plane_val, direction=direction,
-                record_var=record_var, token=token)
+                record_var=record_var, token=token, max_steps=max_steps)
         return fengine.param_bifurcation(
             system, scan_param, p_start, p_end, n_steps, ic=ic,
             t_trans=t_trans, t_win=t_win, dt=dt, plane_var=plane_var,
             plane_val=plane_val, direction=direction, record_var=record_var,
-            token=token, ic_multi=ic_multi, mode=mode, method=method)
+            token=token, ic_multi=ic_multi, mode=mode, method=method,
+            max_steps=max_steps)
     values = np.linspace(float(p_start), float(p_end), int(n_steps) + 1)
     dim = system.dim
     pv = dim - 1 if plane_var is None else _var_index(system, plane_var)

@@ -390,6 +390,7 @@ class AnalysisConfig:
                  bf_param="", bf_start=0.0, bf_end=6.0, bf_steps=200,
                  bf_method="poincare", bf_mode="fixed",
                  bf_t_trans=100.0, bf_t_win=200.0, bf_dt=0.01,
+                 bf_max_steps=12000,
                  bf_view=None, bf_xlim=None, bf_ylim=None,
                  # v1.15.0 分岔点标注: 引擎② 精确定位结果(bifmark.collect_marks)
                  bf_marks=None,
@@ -467,6 +468,9 @@ class AnalysisConfig:
         self.bf_t_trans = float(bf_t_trans)
         self.bf_t_win = float(bf_t_win)
         self.bf_dt = float(bf_dt)
+        # 单条轨道步数上限(超过则自动放大步长, 见 fengine.alpha_bifurcation):
+        # 默认 12000 = 历史行为; 想真用小的 dt 时把它调大(如 50000)
+        self.bf_max_steps = max(1, int(bf_max_steps))
         self.bf_view = bf_view
         # 显示范围(只裁坐标轴, 不影响扫描与采样)
         self.bf_xlim = bf_xlim
@@ -884,7 +888,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                     token=token,
                     ic_multi=(list(cfg.ic_list)
                               if len(cfg.ic_list) > 1 else None),
-                    mem_len=0)   # 分岔默认全历史, 禁用短记忆(见 fengine)
+                    mem_len=0,   # 分岔默认全历史, 禁用短记忆(见 fengine)
+                    max_steps=cfg.bf_max_steps)
                 report.append(
                     f"[α 分岔图] 扫描 α ∈ [{a_start:g}, {a_end:g}]"
                     f" × {info['n_steps']} 步, 采样 {info['n_points']} 点"
@@ -947,7 +952,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                     method=cfg.bf_method, mode=cfg.bf_mode, token=token,
                     use_eq_section=cfg.bf_eq_section,
                     ic_multi=(list(cfg.ic_list)
-                              if len(cfg.ic_list) > 1 else None))
+                              if len(cfg.ic_list) > 1 else None),
+                    max_steps=cfg.bf_max_steps)
                 report.append(f"[分岔图] 扫描 {info['scan_param']} ∈ "
                               f"[{cfg.bf_start:g}, {cfg.bf_end:g}] × {info['n_steps']} 步, "
                               f"模式 {info['mode']}/{info['method']}: "
