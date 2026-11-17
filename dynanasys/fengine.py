@@ -101,6 +101,11 @@ def pece_batch(rhs, y0, alphas, h, n_steps, token=None, on_step=None,
         A2, B2 = F.pece_weight_tables(av[:, 0], L - 1, h)     # (N, L)
         A3, B3 = A2, B2
         tail = B2[:, 1][:, None]                              # (N, 1)
+        # 组合权重 C[k]=A[k]+B[k+1]: 热循环里原做法每步要 3 次 O(N·n) 分配
+        # (A2[:,1:ns+2][:,::-1] / concatenate(zeros,B2[...,::-1]) / Wa+Wb)。
+        # 预计算 C 后每步只需一次连续拷贝 + 修正 W[:,0]。与 LE 谱 _lyap_batch_frac
+        # 同构优化; C 表形状 (N, L-1), L=n_steps+3。
+        C2 = A2[:, :L - 1] + B2[:, 1:L]                      # 组合权重 (N, L-1)
 
     Fh = np.empty((N, n_steps + 2, dim), dtype=float)          # f 历史
     Yout = np.empty((n_steps + 1, N, dim), dtype=float)
@@ -128,10 +133,11 @@ def pece_batch(rhs, y0, alphas, h, n_steps, token=None, on_step=None,
             else:
                 S = np.einsum("nld,nld->nd", W, Fh[:, :nsp1, :])
         else:
-            Wa = A2[:, 1:ns + 2][:, ::-1]                      # (N, ns+1)
-            Wb = np.concatenate(
-                (np.zeros((N, 1)), B2[:, 2:ns + 2][:, ::-1]), axis=1)
-            W = Wa + Wb
+            # 优化: 每步一次连续拷贝替代原 3 次 O(N·n) 分配。必须 order="C",
+            # copy=True —— 否则 ns=0/N=1 时 C[:, nsp1:0:-1] 返回视图, 对
+            # W[:,0] 的修正会写回污染 C 表(LE 谱优化踩过此坑)。
+            W = np.array(C2[:, nsp1:0:-1], order="C", copy=True)
+            W[:, 0] = A2[:, nsp1]
             if mem and nsp1 > mem:
                 S = np.matmul(W[:, None, -mem:],
                               Fh[:, nsp1 - mem:nsp1, :])[:, 0, :]
