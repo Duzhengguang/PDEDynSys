@@ -8866,29 +8866,57 @@ class App(tk.Tk):
         if not eqs:
             messagebox.showinfo("平衡点", "未找到实平衡点")
             return
-        thr = np.degrees(alpha * np.pi / 2)
-        lines = ["分数阶平衡点稳定性 (Caputo 导数)",
-                 f"阶数 α = {alpha:g},  稳定扇区: |arg λ| > απ/2 = {thr:.2f}°",
-                 "判据 (Matignon): 全部特征值落入稳定扇区 ⟹ 渐近稳定",
-                 ""]
-        for n, e in enumerate(eqs):
-            pt = ", ".join(f"{v:g}" for v in e["point"])
-            lines.append(f"平衡点 P{n+1}({pt})   结论: {e['ftype']}")
-            for z in np.atleast_1d(e["eigs"]):
-                z = complex(z)
-                ang = abs(np.degrees(np.angle(z)))
-                imag = "" if abs(z.imag) < 1e-12 else f" ± {abs(z.imag):.6f}i"
-                lines.append(f"    λ = {z.real:+.6f}{imag}"
-                             f"   |arg λ| = {ang:6.2f}°   "
-                             f"{'在稳定扇区内' if ang > thr else '★ 在不稳定扇区内'}")
-            if e.get("alpha_star") is not None:
-                lines.append(f"    临界阶数 α* = {e['alpha_star']:.4f}"
-                             f"  →  α < α* 时该平衡点渐近稳定")
-            lines.append("")
-        if alpha >= 1.0 - 1e-12:
-            lines.append("提示: 当前 α=1, 已退化为整数阶判据 Re(λ)<0。")
+        incomm = not getattr(system, "commensurate", True)
+        if incomm:
+            # 非同阶: Matignon 单扇区判据不适用, 用 Deng-Li-Lu / IMFOS
+            orders = list(getattr(system, "orders", [alpha] * system.dim))
+            lines = ["非同阶分数阶平衡点稳定性 (Caputo 导数)",
+                     f"各方程阶数 α = ({', '.join(f'{o:g}' for o in orders)})",
+                     "判据 (Deng-Li-Lu / IMFOS, Tavazoei & Haeri 2008):",
+                     "  令 M=lcm(各阶分母), θ=π/(2M); 解 det[diag(λ^{Mαᵢ})−J]=0",
+                     "  IMFOS = θ − min|arg λ|;  ≥0 平衡点不稳定(可能有混沌, 非充分)",
+                     "  <0  平衡点渐近稳定(吸引域内不可能有混沌)",
+                     ""]
+            for n, e in enumerate(eqs):
+                pt = ", ".join(f"{v:g}" for v in e["point"])
+                lines.append(f"平衡点 P{n+1}({pt})   结论: {e['ftype']}")
+                if e.get("imfos") is not None:
+                    lines.append(f"    IMFOS = {e['imfos']:+.6g}   "
+                                 f"M = {e.get('M')},  m = {e.get('ms')},  "
+                                 f"θ = π/(2M) = {e.get('margin'):.4f} rad "
+                                 f"({np.degrees(e.get('margin', 0)):.2f}°)")
+                    lines.append(f"    min|arg λ| = {e.get('min_angle'):.6f} rad")
+                    lines.append(f"    → {'✓ 混沌必要条件满足 (可能, 非充分)' if e.get('chaos_possible') else '✗ 该平衡点渐近稳定, 吸引域内不可能有混沌'}")
+                else:
+                    lines.append(f"    {e.get('fdetail', '')}")
+                lines.append("")
+            lines.append("注: 阶数按分母 ≤ 100 有理化, M=lcm(分母);")
+            lines.append("    扫阶时 M 会跳变, IMFOS 临界值为网格近似。")
+            lines.append("    IMFOS 仅为必要条件, 非充分 (Chen (1,1,0.6) 是反例)。")
+        else:
+            thr = np.degrees(alpha * np.pi / 2)
+            lines = ["分数阶平衡点稳定性 (Caputo 导数)",
+                     f"阶数 α = {alpha:g},  稳定扇区: |arg λ| > απ/2 = {thr:.2f}°",
+                     "判据 (Matignon): 全部特征值落入稳定扇区 ⟹ 渐近稳定",
+                     ""]
+            for n, e in enumerate(eqs):
+                pt = ", ".join(f"{v:g}" for v in e["point"])
+                lines.append(f"平衡点 P{n+1}({pt})   结论: {e['ftype']}")
+                for z in np.atleast_1d(e["eigs"]):
+                    z = complex(z)
+                    ang = abs(np.degrees(np.angle(z)))
+                    imag = "" if abs(z.imag) < 1e-12 else f" ± {abs(z.imag):.6f}i"
+                    lines.append(f"    λ = {z.real:+.6f}{imag}"
+                                 f"   |arg λ| = {ang:6.2f}°   "
+                                 f"{'在稳定扇区内' if ang > thr else '★ 在不稳定扇区内'}")
+                if e.get("alpha_star") is not None:
+                    lines.append(f"    临界阶数 α* = {e['alpha_star']:.4f}"
+                                 f"  →  α < α* 时该平衡点渐近稳定")
+                lines.append("")
+            if alpha >= 1.0 - 1e-12:
+                lines.append("提示: 当前 α=1, 已退化为整数阶判据 Re(λ)<0。")
         self._show_text_dialog("分数阶稳定性", "\n".join(lines))
-        self._log(f"[计算] 分数阶稳定性: α={alpha:g}, {len(eqs)} 个平衡点")
+        self._log(f"[计算] 分数阶稳定性: {'非同阶 IMFOS' if incomm else f'α={alpha:g}'}, {len(eqs)} 个平衡点")
 
     @staticmethod
     def _fmt_poly(coeffs, var="λ", tol=1e-10):

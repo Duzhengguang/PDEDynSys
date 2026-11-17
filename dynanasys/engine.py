@@ -1040,6 +1040,156 @@ def format_eigen_spectrum_report(spec, pname):
     return "\n".join(lines)
 
 
+def imfos_scan(system, scan_param, p_start, p_end, n_steps,
+               orders=None, max_den=100, token=None):
+    """非同阶系统的 IMFOS 扫描 (Deng-Li-Lu / Tavazoei-Haeri 2008)
+
+    对参数 scan_param 的每个取值:
+      1. 若是系统参数名 -> 改该参数, 重新求平衡点; 各方程阶数固定为 orders
+      2. 若是某阶数下标 (int) -> 固定系统参数, 只改该方程阶数, 平衡点不变
+                                 (Caputo 平衡点条件 f(x*)=0 与 α 无关)
+    每个点求全部实平衡点, 对每支算 IMFOS = π/(2M) − min|arg λ|。
+
+    返回 dict:
+      pvals   : (N,) 扫描参数值
+      imfos   : (N, Smax) 每支平衡点的 IMFOS (无解填 NaN)
+      M       : (N,) 每点的分母 lcm (随有理近似跳变)
+      n_eq_max: 同时存在的实平衡点数峰值
+      branches: 每支的 IMFOS 有限段起止下标
+      zero_cross: [(p, branch)] IMFOS 过零点 (混沌可能性边界, 网格近似)
+
+    注意: 过零点是分母 ≤ max_den 的网格近似, 不是解析精确临界值。
+    """
+    from . import incommensurate as _inc
+
+    pvals = np.linspace(float(p_start), float(p_end), int(n_steps))
+    base_orders = list(orders) if orders is not None else list(
+        getattr(system, "orders", [1.0] * system.dim))
+    is_order_scan = isinstance(scan_param, int)
+    if not is_order_scan and scan_param not in getattr(system, "param_names", {}):
+        raise ValueError(f"扫描参数 {scan_param!r} 不在系统参数中")
+    N = len(pvals)
+    Smax = 0
+    imfos_rows = []
+    M_rows = []
+
+    vs = list(system.var_syms)
+    orig_param = None if is_order_scan else system.params.get(scan_param)
+    try:
+        for k, val in enumerate(pvals):
+            if token is not None and hasattr(token, "report"):
+                token.report(0.9 * k / max(N, 1), "IMFOS 扫描")
+            orders_k = base_orders.copy()
+            if is_order_scan:
+                # 扫阶: 系统参数保持原值, 不动 (Caputo 平衡点条件与 α 无关)
+                pass
+            else:
+                # 扫系统参数: 临时改参数并重算符号表达式
+                system.params[scan_param] = float(val)
+            exprs = _numeric_exprs(system)
+            pts = []
+            seen = []
+            for sol in _solve_dicts(exprs, vs):
+                pt = _complete_solution(system, sol)
+                if pt is None:
+                    continue
+                try:
+                    ptf = np.asarray(pt, dtype=float)
+                except Exception:
+                    continue
+                if not np.all(np.isfinite(ptf)):
+                    continue
+                if _residual(system, ptf) > 1e-7 * (1.0 + np.max(np.abs(ptf))):
+                    continue
+                if any(np.allclose(ptf, s, atol=1e-7, rtol=1e-7) for s in seen):
+                    continue
+                seen.append(ptf)
+                pts.append(ptf)
+            Smax = max(Smax, len(pts))
+            row = []
+            for pt in pts:
+                try:
+                    J = np.asarray(system.jacobian(0.0, pt[None, :])[0], dtype=float)
+                    r = _inc.incommensurate_stability(J, orders_k, max_den=max_den)
+                    row.append(r["imfos"])
+                    M_rows.append(r["M"])
+                except Exception:
+                    row.append(float("nan"))
+                    M_rows.append(0)
+            imfos_rows.append(row)
+    finally:
+        if not is_order_scan and orig_param is not None:
+            system.params[scan_param] = orig_param
+
+    imfos = np.full((N, Smax), np.nan, dtype=float)
+    for k, row in enumerate(imfos_rows):
+        imfos[k, :len(row)] = row
+    # M 随有理近似逐点/逐支跳变, 用 (N,Smax) 数组完整保留
+    M_arr = np.zeros((N, Smax), dtype=int)
+    idx = 0
+    for k, row in enumerate(imfos_rows):
+        for j in range(len(row)):
+            if idx < len(M_rows):
+                M_arr[k, j] = M_rows[idx]
+            idx += 1
+
+    # 每支有限段与过零点
+    branches = []
+    zero_cross = []
+    for j in range(Smax):
+        fin = np.isfinite(imfos[:, j])
+        if not fin.any():
+            branches.append({"index": j, "k0": None, "k1": None})
+            continue
+        k0 = int(np.argmax(fin))
+        k1 = N - 1 - int(np.argmax(fin[::-1]))
+        branches.append({"index": j, "k0": k0, "k1": k1})
+        for k in range(k0, k1):
+            a, b = imfos[k, j], imfos[k + 1, j]
+            if np.isfinite(a) and np.isfinite(b) and a * b < 0.0:
+                t = a / (a - b)
+                pc = float(pvals[k] + t * (pvals[k + 1] - pvals[k]))
+                zero_cross.append({"p": pc, "branch": j, "from": float(a), "to": float(b)})
+
+    return {
+        "pname": scan_param,
+        "pvals": pvals,
+        "imfos": imfos,
+        "M": M_arr,
+        "n_eq_max": Smax,
+        "branches": branches,
+        "zero_cross": zero_cross,
+        "orders": base_orders,
+        "max_den": max_den,
+        "is_order_scan": is_order_scan,
+    }
+
+
+def format_imfos_scan_report(spec):
+    """IMFOS 扫描 -> 文本报告"""
+    pvals = np.asarray(spec["pvals"], dtype=float)
+    pname = spec["pname"]
+    pname_s = f"第 {pname + 1} 方程阶数 α" if spec["is_order_scan"] else str(pname)
+    lines = [f"非同阶 IMFOS 扫描: {pname_s} ∈ [{pvals[0]:.6g}, {pvals[-1]:.6g}], "
+             f"{len(pvals)} 点",
+             f"阶数 α = ({', '.join(f'{o:g}' for o in spec['orders'])}), "
+             f"分母上限 {spec['max_den']}",
+             "判据: IMFOS ≥ 0 平衡点不稳定(可能混沌, 非充分); <0 稳定(无混沌)",
+             ""]
+    if spec["zero_cross"]:
+        lines.append(f"IMFOS 过零点 (混沌可能性边界, 网格近似) 共 "
+                     f"{len(spec['zero_cross'])} 处:")
+        for z in sorted(spec["zero_cross"], key=lambda e: e["p"]):
+            lines.append(f"  {pname_s} ≈ {z['p']:.6g}  分支 {z['branch'] + 1}, "
+                         f"IMFOS {z['from']:+.5f} → {z['to']:+.5f}")
+    else:
+        lines.append("扫描区间内 IMFOS 未过零 (各分支全程稳定或全程不稳定)")
+    lines.append("")
+    lines.append("注: 扫阶时 M=lcm(分母)会随有理近似跳变, 过零点是网格近似。")
+    return "\n".join(lines)
+
+
+
 def _sec_index(system, pv):
     """截面坐标 = 除第 pv 维以外各分量的下标(顺序保持原样)"""
     return [i for i in range(system.dim) if i != pv]

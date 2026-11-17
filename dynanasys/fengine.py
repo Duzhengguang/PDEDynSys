@@ -1129,8 +1129,29 @@ def fractional_equilibria(system, alpha=None):
             ft, detail = F.fractional_stability(ev, a)
             a_star, _ = F.critical_alpha(ev)
         else:
-            ft, detail = "非同阶系统(判据不适用)", ""
-            a_star, _ = F.critical_alpha(ev)
+            # 非同阶: Deng-Li-Lu / IMFOS 判据 (Tavazoei & Haeri, Physica D 2008)
+            # 用各方程阶数 system.orders 构造增广矩阵, 阈值 π/(2M)。
+            from . import incommensurate as _inc
+            pt = np.asarray(e["point"], dtype=float)
+            J = np.asarray(system.jacobian(0.0, pt[None, :])[0], dtype=float)
+            try:
+                r = _inc.incommensurate_stability(J, system.orders)
+                possible, chaos_txt = _inc.chaos_possible(r["imfos"])
+                ft = ("非同阶稳定(吸引)" if r["stable"] else "非同阶不稳定(排斥/鞍)")
+                # detail 保持简短: 完整 IMFOS 数据由 format_fractional_equilibria
+                # 与 GUI 对话框各自展开, 避免报告里重复两遍
+                detail = chaos_txt
+                e["imfos"] = r["imfos"]
+                e["M"] = r["M"]
+                e["ms"] = r["ms"]
+                e["margin"] = r["margin"]
+                e["min_angle"] = r["min_angle"]
+                e["chaos_possible"] = bool(possible)
+                e["inc_warn"] = r["warn"]
+            except Exception as exc:
+                ft, detail = "非同阶(IMFOS 计算失败)", str(exc)
+                e["imfos"] = None
+            a_star, _ = F.critical_alpha(ev)   # 同阶临界阶数此处仅作参考
         e["ftype"] = ft
         e["fdetail"] = detail
         e["alpha_star"] = a_star
@@ -1162,8 +1183,19 @@ def format_fractional_equilibria(eqs, alpha=None):
             lines.append(f"        分数阶(α={a:g}): {e['ftype']}"
                          + (f" —— {e['fdetail']}" if e.get("fdetail") else ""))
         if e.get("alpha_star") is not None:
-            lines.append(f"        临界阶数 α* = {e['alpha_star']:.4f}"
-                         f"  (α < α* 时该点渐近稳定)")
+            if e.get("imfos") is not None:
+                lines.append(f"        临界阶数 α* = {e['alpha_star']:.4f}"
+                             "  (同阶参考值, 非同阶以 IMFOS 为准)")
+            else:
+                lines.append(f"        临界阶数 α* = {e['alpha_star']:.4f}"
+                             f"  (α < α* 时该点渐近稳定)")
+        if e.get("imfos") is not None:
+            lines.append(f"        非同阶 IMFOS = {e['imfos']:+.6g}  "
+                         f"M={e.get('M')}, m={e.get('ms')}, "
+                         f"阈值 π/(2M)={e.get('margin'):.4f}rad")
+            lines.append(f"        → {'混沌必要条件满足(可能, 非充分)' if e.get('chaos_possible') else '吸引域内不可能有混沌'}")
+            if e.get("inc_warn"):
+                lines.append(f"        [注] {e['inc_warn']}")
     return "\n".join(lines)
 
 
