@@ -60,7 +60,7 @@ def orders_of(system, alpha=None):
 # Caputo PECE 批量积分器
 # ======================================================================
 def pece_batch(rhs, y0, alphas, h, n_steps, token=None, on_step=None,
-               progress_label="PECE", mem_len=0):
+               progress_label="PECE", mem_len=0, predictor="trapezoid"):
     """多系统(可各有不同阶数)同步做 Caputo PECE 积分
 
     Parameters
@@ -75,6 +75,12 @@ def pece_batch(rhs, y0, alphas, h, n_steps, token=None, on_step=None,
     h : float   步长
     n_steps : int  步数
     on_step : callable(ns, Y_prev, Y_new) 可选, 每步结束回调(用于截面采样)
+    predictor : {"trapezoid", "rectangle"}
+        预测器口径。默认 "trapezoid" = 现有线性插值预测(末点复用 f_n),
+        二阶精度; "rectangle" = 论文 Diethelm PECE 的分段常值预测,
+        b_j = h^α/Γ(α+1)[(n+1−j)^α−(n−j)^α], 权重恰为 a(m)+b(m)
+        (同下标, 数值验证 bitwise 等价)。校正器两口径完全相同,
+        仅预测步不同。用于严格复现论文数值。
 
     Returns
     -------
@@ -90,6 +96,10 @@ def pece_batch(rhs, y0, alphas, h, n_steps, token=None, on_step=None,
     for a in np.unique(av):
         F.check_alpha(a)
     per_eq = bool(np.ptp(av) > 1e-12)      # 是否非同阶(需要逐分量权重)
+    pred_rect = str(predictor).lower().startswith("rect")
+    if not pred_rect and str(predictor).lower() not in ("trapezoid", "trap"):
+        raise ValueError(f"未知 predictor={predictor!r}; 可选 "
+                         "'trapezoid'(默认) / 'rectangle'")
 
     L = int(n_steps) + 3
     if per_eq:
@@ -97,6 +107,7 @@ def pece_batch(rhs, y0, alphas, h, n_steps, token=None, on_step=None,
         A3 = A_tab.reshape(N, dim, L).transpose(0, 2, 1)     # (N, L, dim)
         B3 = B_tab.reshape(N, dim, L).transpose(0, 2, 1)
         tail = B3[:, 1, :]                                    # (N, dim)
+        Wp3 = A3 + B3 if pred_rect else None                  # 论文矩形预测权重
     else:
         A2, B2 = F.pece_weight_tables(av[:, 0], L - 1, h)     # (N, L)
         A3, B3 = A2, B2
@@ -106,6 +117,7 @@ def pece_batch(rhs, y0, alphas, h, n_steps, token=None, on_step=None,
         # 预计算 C 后每步只需一次连续拷贝 + 修正 W[:,0]。与 LE 谱 _lyap_batch_frac
         # 同构优化; C 表形状 (N, L-1), L=n_steps+3。
         C2 = A2[:, :L - 1] + B2[:, 1:L]                      # 组合权重 (N, L-1)
+        Wp2 = A2 + B2 if pred_rect else None                  # 论文矩形预测权重 (N, L)
 
     Fh = np.empty((N, n_steps + 2, dim), dtype=float)          # f 历史
     Yout = np.empty((n_steps + 1, N, dim), dtype=float)
@@ -145,9 +157,21 @@ def pece_batch(rhs, y0, alphas, h, n_steps, token=None, on_step=None,
                 S = np.matmul(W[:, None, :], Fh[:, :nsp1, :])[:, 0, :]
 
         fn = Fh[:, ns, :]
-        yp = Y0 + S + tail * fn                                # 预测
+        if pred_rect:
+            # 论文 Diethelm PECE 预测: yp = y₀ + Σ_{j=0}^{ns} b_j f_j,
+            # b_j = h^α/Γ(α+1)[(ns+1−j)^α−(ns−j)^α] = a(m)+b(m), m=ns+1−j。
+            # 注意矩形预测**没有** tail 项(末点不复用 f_n)。
+            if per_eq:
+                Wpr = Wp3[:, 1:nsp1 + 1, :][:, ::-1, :]
+                Sp = np.einsum("nld,nld->nd", Wpr, Fh[:, :nsp1, :])
+            else:
+                Wpr = Wp2[:, 1:nsp1 + 1][:, ::-1]
+                Sp = np.matmul(Wpr[:, None, :], Fh[:, :nsp1, :])[:, 0, :]
+            yp = Y0 + Sp
+        else:
+            yp = Y0 + S + tail * fn                            # 梯形预测(默认)
         fn1p = np.asarray(rhs((ns + 1) * h, yp), dtype=float)  # 求值
-        Ynew = Y0 + S + tail * fn1p                            # 校正
+        Ynew = Y0 + S + tail * fn1p                            # 校正(两口径相同)
         if not np.all(np.isfinite(Ynew)):
             Ynew = np.where(np.isfinite(Ynew), Ynew, 0.0)
         Yout[ns + 1] = Ynew
@@ -716,6 +740,64 @@ def _lyap_batch_frac(system, alphas, Pmat, ic0, t_trans, t_win, h,
     le.sort(axis=1)
     return le[:, ::-1]                                 # 降序
 
+
+
+# ======================================================================
+# 1. 单条轨迹(时序图 / 相平面 / 相轨线)
+# ======================================================================
+def choose_step(dt, t_end, max_steps=20000):
+    """确定步长: 显式 dt 优先; 否则按 max_steps 反推, 保证步数不爆"""
+    if dt:
+        return float(dt)
+    t_end = float(t_end)
+    if t_end <= 0:
+        return 1e-3
+    return max(t_end / float(max_steps), 1e-4)
+
+
+def simulate(system, ic, t_end, n_points=8000, dt=None, max_steps=20000,
+             token=None, predictor="trapezoid"):
+    """分数阶轨迹积分, 返回 (t, traj), traj 形如 (dim, n_points)
+
+    α=1 时直接转交整数阶引擎(走 RK4/Numba);
+    α<1 用 Caputo PECE。点数超过 n_points 时均匀下采样。
+
+    实际步长与步数写入模块级 LAST_INFO(供运行报告显示)。
+    """
+    ic = engine._as_ic(ic, system.dim)
+    if is_integer(system):
+        LAST_INFO.clear()
+        return engine.simulate(system, ic, t_end, n_points)
+
+    h_req = float(dt) if dt else 0.0
+    h = choose_step(dt, t_end, max_steps)
+    n_step = max(int(round(float(t_end) / h)), 1)
+    clamped = False
+    if n_step > max_steps:                     # 兜底: 绝不越过硬上限
+        h = float(t_end) / max_steps
+        n_step = max_steps
+        clamped = True
+    LAST_INFO.clear()
+    LAST_INFO.update(alpha=float(getattr(system, "alpha", 1.0)),
+                     orders=list(system.orders), dt=h, n_steps=n_step,
+                     dt_requested=(h_req or None), clamped=clamped)
+
+    def rhs(t, Y):
+        return system.f(t, Y, None)
+
+    Y = pece_batch(rhs, ic[None, :], orders_of(system), h, n_step,
+                   token=token, progress_label="分数阶积分",
+                   predictor=predictor)
+    traj = Y[:, 0, :]                          # (n_step+1, dim)
+    ts_full = np.arange(n_step + 1) * h
+    M = traj.shape[0]
+    if M > int(n_points):
+        idx = np.linspace(0, M - 1, int(n_points)).round().astype(int)
+        traj = traj[idx]
+        ts = ts_full[idx]
+    else:
+        ts = ts_full
+    return ts, traj.T
 
 
 # ======================================================================

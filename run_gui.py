@@ -4455,6 +4455,19 @@ class App(tk.Tk):
         ttk.Button(r3, text="恢复默认", width=10,
                    command=self._reset_special).pack(side=tk.LEFT, padx=4)
 
+        # ---- 分数阶 PECE 预测器口径 (v2.40.0 新增) ----
+        r4 = ttk.Frame(gf)
+        r4.pack(fill=tk.X, pady=2)
+        ttk.Label(r4, text="分数阶预测器:").pack(side=tk.LEFT)
+        self.sp_predictor_var = tk.StringVar(value="梯形（默认）")
+        ttk.Combobox(r4, textvariable=self.sp_predictor_var, width=18,
+                     state="readonly",
+                     values=["梯形（默认）", "论文矩形（Diethelm）"]).pack(
+            side=tk.LEFT, padx=4)
+        ttk.Label(r4, foreground="#888",
+                  text="(矩形用于严格复现论文数值; 分岔/LE 不受影响)").pack(
+            side=tk.LEFT)
+
         # ---- 坐标轴标志线 / 标志点 (v1.22.0 新增) ----
         af = ttk.LabelFrame(f, text="坐标轴标志线 / 标志点（竖线 x= / 横线 y= / 点）")
         af.pack(fill=tk.X, pady=(6, 6))
@@ -4711,6 +4724,9 @@ class App(tk.Tk):
             var = getattr(self, name, None)
             if var is not None:
                 var.set("")
+        _pred = getattr(self, "sp_predictor_var", None)
+        if _pred is not None:
+            _pred.set("梯形（默认）")
         # 坐标轴标志线/标志点 (v1.22.0): 复选框复位为未选中, 其余清空为默认
         for name, default in (
                 ("sp_ann_x_enable", False), ("sp_ann_x_lines", ""),
@@ -7111,6 +7127,9 @@ class App(tk.Tk):
             boxdim_vars=(self.boxdim_vars_var.get().strip() or None),
             boxdim_n_sizes=i(self.boxdim_nsizes_var, 14),
             boxdim_sat_frac=f(self.boxdim_sat_var, 0.35),
+            predictor=("rectangle" if getattr(self, "sp_predictor_var", None)
+                       and "矩形" in self.sp_predictor_var.get()
+                       else "trapezoid"),
             outdir=self.outdir_var.get().strip() or DEFAULT_OUTDIR,
             save=self.save_var.get(),
             dpi=i(self.dpi_var, 300),

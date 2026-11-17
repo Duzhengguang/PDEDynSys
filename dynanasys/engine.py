@@ -145,7 +145,8 @@ def _finite_mask(s):
 # 1. 单条/多条轨迹积分(高精度, 用于时序图与相图)
 # ======================================================================
 def simulate(system, ic, t_end, n_points=14000, rtol=1e-6, atol=1e-8,
-             max_step=0.0025, method="rk4", dt=0.005, token=None):
+             max_step=0.0025, method="rk4", dt=0.005, token=None,
+             predictor="trapezoid"):
     """返回 (t, traj), traj 形如 (dim, n_points); 缺省初值缺失分量补 0
 
     method:
@@ -180,7 +181,7 @@ def simulate(system, ic, t_end, n_points=14000, rtol=1e-6, atol=1e-8,
     if getattr(system, "is_fractional", False):
         from . import fengine                  # 局部导入: 避免模块级循环
         return fengine.simulate(system, ic, t_end, n_points, dt=dt,
-                                token=token)
+                                token=token, predictor=predictor)
     if token is not None:
         token.check()
     if method == "rk45" and HAVE_SCIPY:

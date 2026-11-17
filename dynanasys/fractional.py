@@ -35,6 +35,7 @@
 """
 from __future__ import annotations
 
+import math
 import numpy as np
 import sympy as sp
 
@@ -337,9 +338,13 @@ def _ml_series(alpha, beta, z, max_terms=4000, tol=1e-16):
     """双精度级数(快速路径, 仅用于 |z| 很小的场合)
 
         E_{α,β}(z) = Σ_{n≥0} z^n/Γ(αn+β),  t_0 = 1/Γ(β),
-        递推  t_n = t_{n-1}·z/(αn+β−1)
+        正确递推  t_n/t_{n-1} = z·Γ(α(n-1)+β)/Γ(αn+β)
+                 = z·exp(logΓ(α(n-1)+β) − logΓ(αn+β))
 
-    α=β=0.5 时 n=1 的分母为 0, 需单独按首项 z/Γ(α+β) 处理。
+    ⚠ 旧版用 t_n = t_{n-1}·z/(αn+β−1), 该式仅 α=1 成立(此时
+    Γ(n+b-1)/Γ(n+b)=1/(n+b-1)); α≠1 时系统性错误(实测 E_{0.5,1}(-1)
+    差 0.29)。改为 logΓ 比值后可同时处理 α≠1 与 α=β=0.5 的 n=1 特例
+    (旧版那里 Γ(α·0+β)=Γ(b) 有限, 无需特判)。
     收敛判据要求项量级**已过峰值**并连续衰减, 否则会在上升段误判。
     """
     zz = complex(z)
@@ -351,11 +356,9 @@ def _ml_series(alpha, beta, z, max_terms=4000, tol=1e-16):
     prev_mag = abs(term)
     small = 0
     for n in range(1, int(max_terms)):
-        denom = a * n + b - 1.0
-        if n == 1 and denom == 0.0:
-            term = zz / float(sp.gamma(a + b))
-        else:
-            term *= zz / denom
+        # logΓ 差避免 Γ 值溢出; math.lgamma 对实参数, 定义域 α(n-1)+β>0
+        lg_ratio = math.lgamma(a * (n - 1) + b) - math.lgamma(a * n + b)
+        term *= zz * math.exp(lg_ratio)
         total += term
         mag = abs(term)
         if mag <= peak:
@@ -391,11 +394,10 @@ def _ml_highprec(alpha, beta, z, dps=50, max_terms=6000):
         small = 0
         thresh = mpf(10) ** (-(int(dps) - 12))
         for n in range(1, int(max_terms)):
-            denom = a * n + b - 1
-            if n == 1 and denom == 0:
-                term = zz / _mgamma(a + b)
-            else:
-                term *= zz / denom
+            # 正确递推 t_n/t_{n-1} = z·Γ(α(n-1)+β)/Γ(αn+β); 旧版 /(αn+β-1)
+            # 仅 α=1 成立。用 mp.loggamma 比值: 高精度且避开 Γ 溢出。
+            lg_ratio = mp.loggamma(a * (n - 1) + b) - mp.loggamma(a * n + b)
+            term *= zz * mp.exp(lg_ratio)
             total += term
             mag = abs(term)
             if mag <= peak:
