@@ -210,6 +210,63 @@ def scan_parameters(equations, variables=None):
     return sorted(free - var_names - {TIME_SYMBOL})
 
 
+# 界面「阶数 α」输入框里的分隔符: 半角/全角逗号、分号、顿号、空白均可
+_ORDER_SEP_RE = re.compile(r"[,;\uFF0C\uFF1B\u3001\s]+")
+
+
+def parse_orders_text(text, n_dim=None):
+    """解析界面「阶数 α」输入框的文本 -> ODESystem 的阶数关键字实参
+
+    支持三种写法(单个阶数也可写成分数, 如 ``9/10``):
+
+        ""                 -> {}              不覆盖方程左端写出的阶数
+        "0.9"              -> {"alpha": 0.9}  各方程同阶
+        "0.9,0.92,0.93"    -> {"orders": [...]}  按方程顺序逐方程给阶数(非同阶)
+
+    返回 ``{}`` 有两种含义: 输入为空, 或所有阶数都等于 1 —— 二者都不覆盖
+    方程左端写出的阶数(与旧版语义一致, 不会把 ``D^0.9`` 降级成整数阶)。
+
+    多值且个数与 ``n_dim`` 不符时抛 EquationParseError, 而不是像
+    ``orders="0.9,abc"`` 那样静默丢弃非法项再广播成统一阶数。
+    """
+    s = str(text or "").strip()
+    if not s:
+        return {}
+    toks = [t for t in _ORDER_SEP_RE.split(s) if t]
+    if not toks:
+        return {}
+    vals = []
+    for k, tok in enumerate(toks, 1):
+        v = _num_to_float(tok)
+        if v is None:                       # 兼容 1e-1 这类科学计数法
+            try:
+                v = float(tok)
+            except ValueError:
+                v = None
+        if v is None or not np.isfinite(v):
+            raise EquationParseError(
+                f"阶数 α 的第 {k} 项 '{tok}' 不是合法数值"
+                f"（多个阶数用逗号分隔，如 0.9,0.92,0.93）")
+        vals.append(float(v))
+    if len(vals) > 1 and n_dim is not None and len(vals) != int(n_dim):
+        raise EquationParseError(
+            f"阶数个数({len(vals)}) 与方程个数({n_dim}) 不一致"
+            f"；请按方程顺序逐个给出 {n_dim} 个值")
+    from .fractional import check_alpha      # 局部导入: 避免模块级循环
+    checked = []
+    for v in vals:
+        try:
+            checked.append(check_alpha(v))
+        except ValueError as exc:            # 越界/非正 -> 统一成解析错误
+            raise EquationParseError(str(exc))
+    vals = checked
+    if all(abs(v - 1.0) < 1e-12 for v in vals):
+        return {}
+    if len(vals) == 1:
+        return {"alpha": vals[0]}
+    return {"orders": vals}
+
+
 def _resolve_orders(raw3, n_dim, orders=None, alpha=None):
     """确定每个方程的阶数 α_i
 

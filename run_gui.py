@@ -35,7 +35,8 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 
 import numpy as np
 
-from dynanasys.parser import ODESystem, EquationParseError, scan_parameters
+from dynanasys.parser import (ODESystem, EquationParseError,
+                             scan_parameters, parse_orders_text)
 from dynanasys import models
 from dynanasys.runner import AnalysisConfig, run_all, format_equilibria, \
     kaplan_yorke_dimension, classify_lyapunov, parse_triple_spec, run_all_stochastic
@@ -6868,7 +6869,7 @@ class App(tk.Tk):
             self.alpha_entry.config(state="normal")
             self.alpha_entry.configure(foreground="#000")
             self.alpha_hint.config(
-                text="(分数阶: 0<α<1, Caputo 导数 + PECE 积分。"
+                text="(分数阶: 0<α<1, Caputo+PECE; α 可填多个, 逗号分隔。"
                      "也可直接在方程左端写 D^0.9 x = ...)")
         else:
             # 整数阶/随机系统都把 α 固定为 1 并置灰, 避免误填
@@ -6888,20 +6889,19 @@ class App(tk.Tk):
         else:
             self.sde_frame.pack_forget()
 
-    def _alpha_kw(self):
-        """读取「阶数 α」输入框; 仅分数阶生效, α=1(或空)时不覆盖方程左端"""
+    def _alpha_kw(self, n_dim=None):
+        """读取「阶数 α」输入框 -> ODESystem 的阶数关键字实参
+
+        支持单值(各方程同阶)与逗号分隔的多值(逐方程阶数, 非同阶), 如
+        「0.9」「0.9,0.92,0.93」。空或全 1 时不覆盖方程左端写出的阶数。
+        """
         if self.sys_kind.get() != "frac":
             return {}
         txt = self.alpha_var.get().strip()
         if not txt:
             return {}
-        try:
-            val = float(txt)
-        except ValueError:
-            raise EquationParseError(f"阶数 α 的取值 '{txt}' 不是合法数值")
-        if abs(val - 1.0) < 1e-12:
-            return {}
-        return {"alpha": val}
+        return parse_orders_text(txt, n_dim)
+
 
     def _build_system(self):
         eqs = self._get_equations()
@@ -6913,7 +6913,7 @@ class App(tk.Tk):
             from dynanasys.sde import StochasticSystem
             return StochasticSystem(eqs, variables=varnames, params=params)
         return ODESystem(eqs, variables=varnames, params=params,
-                         **self._alpha_kw())
+                         **self._alpha_kw(len(eqs)))
 
     def _fig_size_inch(self):
         """读取图片长度/宽度(版面像素, 100dpi 基准), 换算成英寸元组
@@ -8681,9 +8681,10 @@ class App(tk.Tk):
             a_txt = self.alpha_var.get().strip()
             if a_txt:
                 try:
-                    if abs(float(a_txt) - 1.0) > 1e-12:
+                    # 全 1 或无实义时 parse_orders_text 返回 {}, 不必落盘
+                    if parse_orders_text(a_txt, len(eqs)):
                         fh.write(f"# 阶数: {a_txt}\n")
-                except ValueError:
+                except EquationParseError:
                     pass
             for e in eqs:
                 fh.write(e + "\n")
@@ -8872,11 +8873,8 @@ class App(tk.Tk):
         except ValueError as exc:
             messagebox.showwarning("提示", str(exc))
             return
-        try:
-            alpha = float(self.alpha_var.get().strip() or 1.0)
-        except ValueError:
-            messagebox.showerror("错误", "阶数 α 取值不合法")
-            return
+        # 阶数取系统实际生效值: α 框可能是逗号列表(非同阶), float() 会失败
+        alpha = float(getattr(system, "alpha", 1.0))
         try:
             eqs = fengine.fractional_equilibria(system, alpha)
         except Exception as exc:
