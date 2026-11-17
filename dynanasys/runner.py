@@ -788,7 +788,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                         plane_var=cfg.pc_plane_var,
                         plane_val=cfg.pc_plane_val,
                         direction=cfg.pc_direction,
-                        record_var=cfg.pc_record_var)
+                        record_var=cfg.pc_record_var,
+                        predictor=cfg.predictor)
                     if first is None:
                         first = (gv, ginfo, gic)
                     if gv.size >= 2:
@@ -802,7 +803,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                     system, cfg.ic_list[0], t_trans=cfg.pc_t_trans,
                     t_win=cfg.pc_t_win, dt=cfg.pc_dt,
                     plane_var=cfg.pc_plane_var, plane_val=cfg.pc_plane_val,
-                    direction=cfg.pc_direction, record_var=cfg.pc_record_var)
+                    direction=cfg.pc_direction, record_var=cfg.pc_record_var,
+                    predictor=cfg.predictor)
                 first = (gv, ginfo, cfg.ic_list[0])
                 if gv.size >= 2:
                     groups.append(first)

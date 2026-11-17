@@ -502,7 +502,8 @@ def _as_ic(ic, dim):
 # ======================================================================
 def poincare_section(system, ic, t_trans=100.0, t_win=300.0, dt=0.005,
                      plane_var=None, plane_val=0.0, direction="up",
-                     record_var=None, token=None, event="hermite"):
+                     record_var=None, token=None, event="hermite",
+                     predictor="trapezoid"):
     """记录轨迹穿越超平面 {plane_var = plane_val} 时的 record_var 值
 
     direction : 'up' 上行 / 'down' 下行 / 'both'
@@ -522,7 +523,8 @@ def poincare_section(system, ic, t_trans=100.0, t_win=300.0, dt=0.005,
     # simulate 的默认 0.005 —— 于是"把 dt 调到 0.02 想提速"完全无效:
     # 步数一个不少, 只是把 400k 点下采样成 100k 点而已(实测 35s/点不变)。
     t, traj = simulate(system, ic, t_trans + t_win,
-                       n_points=int((t_trans + t_win) / dt) + 1, dt=dt)
+                       n_points=int((t_trans + t_win) / dt) + 1, dt=dt,
+                       predictor=predictor)
     mask_t = t >= t_trans
     # 一次性取出"瞬态之后"的轨迹。
     #
@@ -1082,8 +1084,12 @@ def imfos_scan(system, scan_param, p_start, p_end, n_steps,
                 token.report(0.9 * k / max(N, 1), "IMFOS 扫描")
             orders_k = base_orders.copy()
             if is_order_scan:
-                # 扫阶: 系统参数保持原值, 不动 (Caputo 平衡点条件与 α 无关)
-                pass
+                # 扫阶: 系统参数保持原值, 只更新对应方程的阶数。
+                # Caputo 平衡点条件 f(x*)=0 与 α 无关, 故无需重算平衡点。
+                if not 0 <= scan_param < len(orders_k):
+                    raise ValueError(
+                        f"扫描阶数下标 {scan_param} 越界, 应为 0..{len(orders_k)-1}")
+                orders_k[scan_param] = float(val)
             else:
                 # 扫系统参数: 临时改参数并重算符号表达式
                 system.params[scan_param] = float(val)

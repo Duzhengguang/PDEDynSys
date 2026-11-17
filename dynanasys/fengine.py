@@ -1178,15 +1178,16 @@ def max_lyapunov_alpha1(system, ic=(0.95, 0.95, 0.0), t_trans=80.0,
 
 def poincare_section(system, ic, t_trans=100.0, t_win=300.0, dt=0.005,
                      plane_var=None, plane_val=0.0, direction="up",
-                     record_var=None, token=None):
+                     record_var=None, token=None, predictor="trapezoid"):
     """庞加莱截面(任意 α 均可; α=1 时走第一代 RK4 内核)
 
+    predictor 口径与 engine.simulate 一致, 默认 trapezoid 保持历史行为。
     返回 (vals, info), 与 engine.poincare_section 完全一致。
     """
     return engine.poincare_section(
         system, ic, t_trans=t_trans, t_win=t_win, dt=dt,
         plane_var=plane_var, plane_val=plane_val, direction=direction,
-        record_var=record_var, token=token)
+        record_var=record_var, token=token, predictor=predictor)
 
 
 # ======================================================================

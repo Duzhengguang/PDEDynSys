@@ -103,7 +103,7 @@
 <main id="top">
 <header>
   <h1>PDEDynSys 偏微分方程动力系统 — 使用帮助</h1>
-  <div class="sub">PDEDynSys · 偏微分方程动力系统（PDE）· 支持 2–6 维整数阶 / 分数阶 / 随机 / 时滞 / 偏微方程组 · 帮助版本 v4.60.0</div>
+  <div class="sub">PDEDynSys · 偏微分方程动力系统（PDE）· 支持 2–6 维整数阶 / 分数阶 / 随机 / 时滞 / 偏微方程组 · 帮助版本 v4.60.1</div>
 </header>
 
 <section id="series-overview">
@@ -742,7 +742,8 @@
 <tr><td>Kaplan-Yorke 维数</td><td>按当前参数与初值先算单点 LE 谱，再给 D<sub>KY</sub>（谱全负时 D<sub>KY</sub>=0）。</td></tr>
 
 <tr><td></td><td>分数阶稳定性（Matignon）</td><td>按 Matignon 判据给出各平衡点的临界阶数 α*：Re λ &lt; 0 且 |arg λ| &gt; απ/2 才渐近稳定。</td></tr>
-<tr><td>PECE 预测器口径（v4.60.0）</td><td>「特殊设置」页可切换<b>梯形</b>（默认，二阶）与<b>论文矩形</b>（Diethelm 分段常值预测，用于严格复现论文数值）。仅作用于主轨迹积分，分岔图与 LE 谱不受影响。校正器与预测权重均已按 Γ(α+2) 恒等式核对，与论文公式等价。</td></tr>
+<tr><td>二次核对加固（v4.60.1）</td><td>修复 IMFOS 扫阶未更新阶数；矩形预测器口径打通到庞加莱截面；新增 imfos_scan 扫阶守护与庞加莱预测器守护。分岔图与 LE 谱仍固定梯形口径。</td></tr>
+<tr><td>PECE 预测器口径（v4.60.0）</td><td>「特殊设置」页可切换<b>梯形</b>（默认，二阶）与<b>论文矩形</b>（Diethelm 分段常值预测，用于严格复现论文数值）。作用于时序/相图/庞加莱等积分入口，分岔图与 LE 谱仍走梯形口径。校正器与预测权重均已按 Γ(α+2) 恒等式核对，与论文公式等价。</td></tr>
 <tr><td>非同阶稳定性（IMFOS，v4.60.0）</td><td>各方程阶数不同（如 0.9/0.8/0.7）时自动改用 Deng–Li–Lu / IMFOS 判据：M=lcm(分母)，θ=π/(2M)，解 det[diag(λ^(Mαᵢ))−J]=0，IMFOS=θ−min|arg λ|；≥0 平衡点不稳定（混沌必要非充分），&lt;0 稳定。同一对话框自动分流。</td></tr>
 
 <tr><td rowspan="3"><b>数据</b></td><td>导出数据 ▸ 轨迹 / 庞加莱点 / LE 谱 CSV</td><td>见第六章。</td></tr>

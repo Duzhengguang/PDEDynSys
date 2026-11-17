@@ -136,7 +136,7 @@ except ValueError:
     check("S5 非法 predictor 拒绝", True)
 
 # ---- S6: simulate 透传 ----
-# 版本差异: dynsys11 有 fengine.simulate, 其余版只有 engine.simulate。
+# 六版现均有 fengine.simulate; 保留 fallback 仅为兼容旧快照。
 from dynanasys.parser import ODESystem
 from dynanasys import engine as _eng
 _sim = getattr(fengine, "simulate", None) or _eng.simulate
@@ -147,6 +147,32 @@ t2, y2 = _sim(s, [1.0], 1.0, n_points=200, dt=0.01,
               predictor="trapezoid")
 d = float(np.max(np.abs(y1[0] - y2[0])))
 check("S6 simulate 透传 predictor", d > 1e-6, f"maxdiff={d:.2e}")
+
+# ---- S7: 庞加莱截面透传 predictor (v2.41.1 打通) ----
+# 4 维混合阶系统: x/y 走 α=0.6 分数阶(两种口径有差异), z/w 走整数阶圆振子
+# 保证平面 z=0 有稳定穿越点, 记录变量 x 直接反映预测器口径差异。
+psys = ODESystem(
+    equations=["D^0.6 x = y", "D^0.6 y = -x + 0.05*y",
+               "dz/dt = w", "dw/dt = -z"],
+    variables=["x", "y", "z", "w"], params={})
+pc_kw = dict(ic=[1.0, 0.0, 0.0, 1.0], t_trans=0.1, t_win=3.2, dt=0.02,
+             plane_var="z", plane_val=0.0, direction="both", record_var="x")
+vp_t, ip_t = _eng.poincare_section(psys, predictor="trapezoid", **pc_kw)
+vp_r, ip_r = _eng.poincare_section(psys, predictor="rectangle", **pc_kw)
+vp_d, ip_d = _eng.poincare_section(psys, **pc_kw)
+check("S7 poincare 默认口径 = 梯形",
+      ip_d["n_cross"] == ip_t["n_cross"] and
+      np.allclose(vp_d, vp_t, rtol=0.0, atol=0.0),
+      f"n={ip_d['n_cross']} maxdiff={float(np.max(np.abs(vp_d-vp_t))) if vp_d.size else 0:.2e}")
+check("S7 poincare 矩形口径生效",
+      ip_r["n_cross"] > 0 and vp_r.size == vp_t.size and
+      float(np.max(np.abs(vp_r - vp_t))) > 1e-5,
+      f"n={ip_r['n_cross']} maxdiff="
+      f"{float(np.max(np.abs(vp_r-vp_t))) if vp_r.size and vp_t.size else 0:.2e}")
+vp_w, _ = fengine.poincare_section(psys, predictor="rectangle", **pc_kw)
+check("S7 fengine 包装层透传一致",
+      vp_w.size == vp_r.size and np.allclose(vp_w, vp_r, rtol=0.0, atol=0.0),
+      f"maxdiff={float(np.max(np.abs(vp_w-vp_r))) if vp_w.size and vp_r.size else 0:.2e}")
 
 print(f"\n合计: {PASS} PASS / {FAIL} FAIL")
 print("PRED_PASS" if FAIL == 0 else "PRED_FAIL")
