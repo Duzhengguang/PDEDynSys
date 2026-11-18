@@ -66,11 +66,12 @@ def main():
 
     # ---- 1. 页签顺序 ----
     tabs = [app.nb.tab(i, "text") for i in range(app.nb.index("end"))]
-    check("页签含「分岔分析」", "分岔分析" in tabs, tabs)
-    # 各版本页签总数与顺序不同, 只钉死相对位置: 紧跟在「基础分析」之后
-    check("分岔分析紧随基础分析",
-          "基础分析" in tabs and "分岔分析" in tabs and
-          tabs.index("分岔分析") == tabs.index("基础分析") + 1, tabs)
+    check("页签含「周期性分析」", "周期性分析" in tabs, tabs)
+    # 各版本页签总数与顺序不同, 只钉死相对位置: 在「基础性分析」之后
+    # (中间隔着「稳定性分析」页, 故用 > 而非 +1)
+    check("周期性分析在基础性分析之后",
+          "基础性分析" in tabs and "周期性分析" in tabs and
+          tabs.index("周期性分析") > tabs.index("基础性分析"), tabs)
 
     # ---- 2. 载入目标系统 ----
     target = None

@@ -5625,9 +5625,16 @@ class App(tk.Tk):
             cb = getattr(self, cb_name, None)
             if cb is not None:
                 cur = getattr(self, var_name).get()
-                # 分岔扫描额外提供"阶数 α"这一扫描量(Lyapunov 只在 α=1 有定义)
-                opts = list(params) + ["α"] if cb_name == "bf_param_cb" \
-                    else list(params)
+                # 分岔扫描 / 分数阶 Lyapunov 谱 额外提供"阶数 α":
+                # 分数阶系统的变分方程 D^αΦ=JΦ 依赖阶数, 故 LE 也可按 α 取指定值
+                is_frac_sys = bool(
+                    getattr(self.system, "is_fractional", False)
+                ) if self.system else False
+                add_alpha = (cb_name == "bf_param_cb") or \
+                            (cb_name in ("le_param_cb",
+                                         "basic_lefix_param_cb")
+                             and is_frac_sys)
+                opts = list(params) + ["α"] if add_alpha else list(params)
                 cb.configure(values=opts)
                 if params and cur not in opts:
                     cb.set(params[0])
@@ -5846,7 +5853,16 @@ class App(tk.Tk):
         if not pname:
             messagebox.showwarning("提示", "该系统没有参数, 无法计算 Lyapunov 指数")
             return
-        if pname not in system.param_names:
+        # 「指定参数」可以是具体参数名, 也可以是阶数 α(仅分数阶系统):
+        # 选 α 时「参数的数值」填若干 0<α≤1 的值, 逐值给出该阶数下的 LE 谱。
+        is_alpha = fengine.is_alpha_name(pname)
+        if is_alpha:
+            if not getattr(system, "is_fractional", False):
+                messagebox.showerror(
+                    "参数错误",
+                    "阶数 α 只对分数阶系统有意义；当前系统的阶数全为 1")
+                return
+        elif pname not in system.param_names:
             messagebox.showerror(
                 "参数错误", f"参数 {pname} 不在系统参数 {system.param_names} 中")
             return
@@ -5854,10 +5870,15 @@ class App(tk.Tk):
         vals = []
         for tok in [s for s in raw.split(",") if s.strip()]:
             try:
-                vals.append(float(tok))
+                v = float(tok)
             except ValueError:
                 messagebox.showerror("参数错误", f"参数值 '{tok}' 无法解析为数字")
                 return
+            if is_alpha and not (0.0 < v <= 1.0):
+                messagebox.showerror(
+                    "参数错误", f"阶数 α 须落在 (0, 1] 内，收到 {v:g}")
+                return
+            vals.append(v)
         if not vals:
             messagebox.showwarning("提示", "请至少给出一个参数值, 如 1,2,3,4")
             return
@@ -5889,6 +5910,10 @@ class App(tk.Tk):
                     token=self.token,
                     phi_delayed=self.le_phi_delayed.get())
                 lines = ["计算结果:"]
+                if is_alpha:
+                    lines.append(
+                        "注: 指定参数为阶数 α —— 每一行对应一个 α 的 LE 谱; "
+                        "分数阶 LE 为有限时间量, 收缩方向随窗口代数衰减。")
                 if getattr(system, "is_fractional", False):
                     lines.append("注: 分数阶 (α<1) LE 为有限时间指数 (Caputo PECE + "
                                  "变分方程 D^αΦ = JΦ + 分段重启 QR); 收缩方向渐近 → 0, "
@@ -6172,6 +6197,16 @@ class App(tk.Tk):
             sf, text="以平衡点为截面（收敛段）",
             variable=self.bif_eq_section_var).grid(
             row=9, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
+
+        # 能力边界提示(不改任何判定逻辑): 本页引擎依赖经典 Floquet 理论,
+        # 对分数阶系统一律拒绝; α 分岔走「基础性分析」页的分岔扫描。
+        ttk.Label(sf, foreground="#666", wraplength=340, justify=tk.LEFT,
+                  text="仅整数阶：本页用庞加莱映射 + Floquet 乘子，分数阶"
+                       "系统（α<1）没有经典单值性矩阵，会被拒绝。"
+                       "要以 α 作分岔参数，请到「基础性分析 → 分岔图」"
+                       "把「扫描参数」选成 α"
+                  ).grid(row=10, column=0, columnspan=4, sticky=tk.W,
+                         pady=(2, 0))
 
         # ---------- 右栏上排: 「判定参数」与「精确定位」**并排**两列 ----------
         # 两者竖着堆时右栏比左栏高出约 120px —— 那部分高度是纯浪费,
